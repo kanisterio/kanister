@@ -99,6 +99,8 @@ build-controller:
 	&& cp dist/$(BIN)_linux_$(ARCH)*/$(BIN) bin/$(ARCH)/$(BIN) \
 	"
 
+# Phony so go build, not make, decides whether the binary is up to date.
+.PHONY: bin/$(ARCH)/$(BIN)
 bin/$(ARCH)/$(BIN):
 	@echo "building: $@"
 	@$(MAKE) run CMD=" \
