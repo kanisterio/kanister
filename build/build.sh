@@ -34,5 +34,5 @@ export GO_EXTLINK_ENABLED=0
 go build -v                                                      \
     -o "$(go env GOPATH)/bin/"                                    \
     -installsuffix "static"                                        \
-    -ldflags "-X ${PKG}/pkg/version.VERSION=${VERSION}"            \
+    -ldflags "-X ${PKG}/pkg/version.Version=${VERSION}"            \
     ./cmd/${BIN}/...
