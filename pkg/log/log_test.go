@@ -9,6 +9,8 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"os/exec"
+	"regexp"
 	"runtime"
 	"sync"
 	"testing"
@@ -236,7 +238,18 @@ func (s *LogSuite) TestCloneGlobalLogger(c *check.C) {
 // Each setting changes on its own while the log is written, so that no other
 // setter's lock orders the accesses for the race detector; run with -race.
 func (s *LogSuite) TestChangeSettingsWhileLogging(c *check.C) {
-	// Not closed: the fluentbit hooks flush their buffers after the test ends.
+	const childArg = "kanister-log-settings-test-child"
+	if os.Args[len(os.Args)-1] != childArg {
+		executable, err := os.Executable()
+		c.Assert(err, check.IsNil)
+		filter := "-check.f=^" + regexp.QuoteMeta(c.TestName()) + "$"
+		cmd := exec.Command(executable, "-test.run=^Test$", "-test.timeout=1m", filter, childArg)
+		output, err := cmd.CombinedOutput()
+		c.Assert(err, check.IsNil, check.Commentf("%s", output))
+		c.Assert(bytes.Contains(output, []byte("OK: 1 passed\n")), check.Equals, true, check.Commentf("%s", output))
+		return
+	}
+
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	c.Assert(err, check.IsNil)
 	go func() {
