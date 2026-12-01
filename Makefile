@@ -144,7 +144,7 @@ push-name:
 version:
 	@echo $(VERSION)
 
-.PHONY: deploy format-vet go-test test test-race-log codegen build-dirs run clean container-clean bin-clean docs start-kind tiller stop-kind release-snapshot go-mod-download
+.PHONY: deploy format-vet go-test test test-race codegen build-dirs run clean container-clean bin-clean docs start-kind tiller stop-kind release-snapshot go-mod-download
 
 deploy: release-controller .deploy-$(DOTFILE_IMAGE)
 .deploy-$(DOTFILE_IMAGE):
@@ -162,7 +162,7 @@ go-test: build-dirs
 
 test: format-vet go-test
 
-test-race-log:
+test-race:
 	@$(MAKE) run CMD="CGO_ENABLED=1 go test -race -count=1 ./pkg/log"
 
 helm-test: build-dirs
