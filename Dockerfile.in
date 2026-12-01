@@ -1,5 +1,5 @@
 ARG base_image=default
-FROM registry.access.redhat.com/ubi9/ubi-minimal:9.9@sha256:d8162789d7913ef8941481687b92ab4bbec311870948f66cf52b9cc7e0c57c06 AS default
+FROM registry.access.redhat.com/ubi9/ubi-minimal:9.9@sha256:6b3eee1cd23c2a045648e963546a733110a5d53f190bce03157eff172d633892 AS default
 
 FROM ${base_image}
 ARG kanister_version
