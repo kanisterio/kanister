@@ -11,6 +11,8 @@ kanisterToolsImage:
   tag: 0.120.0
 # secureDefaultsForJobPods is responsible for applying secure default configurations to kanister Job pods.
 secureDefaultsForJobPods: false
+# priorityClassName specifies the PriorityClass to be used for the kanister-operator deployment pod
+priorityClassName: ""
 rbac:
   create: true
 serviceAccount:
