@@ -17,7 +17,7 @@ ARG KUBECTL_VERSION=v1.31.6
 
 FROM quay.io/coreos/etcd:v3.7.3@sha256:8d1b6c24f08e12ed7623d1df421832b3cafabe221aa6b658b97288d07807582f AS etcd-src
 
-FROM registry.access.redhat.com/ubi9/ubi-minimal:latest@sha256:d8162789d7913ef8941481687b92ab4bbec311870948f66cf52b9cc7e0c57c06
+FROM registry.access.redhat.com/ubi9/ubi-minimal:latest@sha256:8f9823218c47955ba8bb32eb9840a3c0ee5c95a026f301cc96d041afa9fec411
 ARG KUBECTL_VERSION
 ARG TARGETARCH
 
