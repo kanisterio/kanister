@@ -112,7 +112,7 @@ func (s *PollSuite) TestWaitWithBackoff(c *check.C) {
 		},
 	} {
 		ctx := context.Background()
-		b := backoff.Backoff{}
+		b := &backoff.Backoff{}
 		err := WaitWithBackoff(ctx, b, tc.f.Run)
 		c.Check(err, tc.checker)
 	}
@@ -127,7 +127,7 @@ func (s *PollSuite) TestWaitWithBackoffCancellation(c *check.C) {
 	ctx, cancel = context.WithTimeout(ctx, time.Millisecond)
 	defer cancel()
 
-	b := backoff.Backoff{}
+	b := &backoff.Backoff{}
 	err := WaitWithBackoff(ctx, b, f)
 	c.Check(err, check.NotNil)
 }
@@ -149,7 +149,7 @@ func (s *PollSuite) TestWaitWithRetriesTimeout(c *check.C) {
 	ctx, cancel = context.WithTimeout(ctx, time.Millisecond)
 	defer cancel()
 
-	backoff := backoff.Backoff{}
+	backoff := &backoff.Backoff{}
 	backoff.Min = 2 * time.Millisecond
 	err := WaitWithBackoffWithRetries(ctx, backoff, 10, errf, f)
 	c.Check(err, check.NotNil)
@@ -167,7 +167,7 @@ func (s *PollSuite) TestWaitWithBackoffBackoff(c *check.C) {
 		return true, nil
 	}
 	ctx := context.Background()
-	b := backoff.Backoff{
+	b := &backoff.Backoff{
 		Min: time.Millisecond,
 		Max: time.Millisecond,
 	}

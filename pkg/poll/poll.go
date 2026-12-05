@@ -49,12 +49,12 @@ func IsNeverRetryable(error) bool {
 //	factor = 2
 //	jitter = false
 func Wait(ctx context.Context, f Func) error {
-	return WaitWithBackoff(ctx, backoff.Backoff{}, f)
+	return WaitWithBackoff(ctx, &backoff.Backoff{}, f)
 }
 
 // WaitWithBackoff calls a function until it returns true, an error, or until
 // the context is done.
-func WaitWithBackoff(ctx context.Context, b backoff.Backoff, f Func) error {
+func WaitWithBackoff(ctx context.Context, b *backoff.Backoff, f Func) error {
 	return WaitWithBackoffWithRetries(ctx, b, 0, IsNeverRetryable, f)
 }
 
@@ -62,7 +62,7 @@ func WaitWithBackoff(ctx context.Context, b backoff.Backoff, f Func) error {
 // context `ctx` is done. If `f` returns an error, WaitWithRetries will tolerate
 // up to `numRetries` errors.
 func WaitWithRetries(ctx context.Context, numRetries int, r IsRetryableFunc, f Func) error {
-	return WaitWithBackoffWithRetries(ctx, backoff.Backoff{}, numRetries, r, f)
+	return WaitWithBackoffWithRetries(ctx, &backoff.Backoff{}, numRetries, r, f)
 }
 
 // WaitWithBackoffWithRetries will invoke a function `f` until it returns true or the
@@ -70,7 +70,7 @@ func WaitWithRetries(ctx context.Context, numRetries int, r IsRetryableFunc, f F
 // up to `numRetries` errors. If returned error is not retriable according to `r`, then
 // it will bait out immediately. The wait time between retries will be decided by backoff
 // parameters `b`.
-func WaitWithBackoffWithRetries(ctx context.Context, b backoff.Backoff, numRetries int, r IsRetryableFunc, f Func) error {
+func WaitWithBackoffWithRetries(ctx context.Context, b *backoff.Backoff, numRetries int, r IsRetryableFunc, f Func) error {
 	if numRetries < 0 {
 		return errkit.New("numRetries must be non-negative")
 	}
