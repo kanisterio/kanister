@@ -485,9 +485,9 @@ func getServiceKey(ctx context.Context, filename string) (string, error) {
 		return "", err
 	}
 	// Parse the service key
-	_, err = google.CredentialsFromJSON(ctx, b, compute.ComputeScope)
+	_, err = google.CredentialsFromJSONWithType(ctx, b, google.ServiceAccount, compute.ComputeScope)
 	if err != nil {
-		return "", err
+		return "", errkit.Wrap(err, fmt.Sprintf("failed to extract service_account credentials from %s", filename))
 	}
 	return string(b), nil
 }

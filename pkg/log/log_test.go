@@ -239,6 +239,7 @@ func (s *LogSuite) TestCloneGlobalLogger(c *check.C) {
 // setter's lock orders the accesses for the race detector; run with -race.
 func (s *LogSuite) TestChangeSettingsWhileLogging(c *check.C) {
 	const childArg = "kanister-log-settings-test-child"
+	const childDone = "kanister-log-settings-test-completed"
 	if os.Args[len(os.Args)-1] != childArg {
 		executable, err := os.Executable()
 		c.Assert(err, check.IsNil)
@@ -246,7 +247,7 @@ func (s *LogSuite) TestChangeSettingsWhileLogging(c *check.C) {
 		cmd := exec.Command(executable, "-test.run=^Test$", "-test.timeout=1m", filter, childArg)
 		output, err := cmd.CombinedOutput()
 		c.Assert(err, check.IsNil, check.Commentf("%s", output))
-		c.Assert(bytes.Contains(output, []byte("OK: 1 passed\n")), check.Equals, true, check.Commentf("%s", output))
+		c.Assert(bytes.Contains(output, []byte(childDone+"\n")), check.Equals, true, check.Commentf("%s", output))
 		return
 	}
 
@@ -299,6 +300,7 @@ func (s *LogSuite) TestChangeSettingsWhileLogging(c *check.C) {
 	} {
 		c.Check(logWhileChanging(tc.change, tc.times), check.IsNil, check.Commentf("%s", tc.name))
 	}
+	fmt.Println(childDone)
 }
 
 // logWhileChanging writes the log while another goroutine calls change, yielding

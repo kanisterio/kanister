@@ -59,11 +59,13 @@ func (m AccessMode) IsReadOnly() bool {
 	return m == ReadOnlyAccess
 }
 
-var apiConnectBackoff = backoff.Backoff{
-	Factor: 2,
-	Jitter: false,
-	Min:    100 * time.Millisecond,
-	Max:    15 * time.Second,
+func newAPIConnectBackoff() *backoff.Backoff {
+	return &backoff.Backoff{
+		Factor: 2,
+		Jitter: false,
+		Min:    100 * time.Millisecond,
+		Max:    15 * time.Second,
+	}
 }
 
 // ConnectToAPIServer connects to the Kopia API server running at the given address
@@ -106,7 +108,7 @@ func ConnectToAPIServer(
 		},
 	}
 
-	err = poll.WaitWithBackoffWithRetries(ctx, apiConnectBackoff, maxConnectionRetries, isErrConnectionRefused, func(c context.Context) (bool, error) {
+	err = poll.WaitWithBackoffWithRetries(ctx, newAPIConnectBackoff(), maxConnectionRetries, isErrConnectionRefused, func(c context.Context) (bool, error) {
 		// TODO(@pavan): Modify this to use custom config file path, if required
 		err := repo.ConnectAPIServer(ctx, kopia.DefaultClientConfigFilePath, serverInfo, userPassphrase, opts)
 		if err != nil {
