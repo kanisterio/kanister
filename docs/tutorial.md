@@ -17,6 +17,25 @@ use more of Kanister's features to manage the application's data.
 - Proper RBAC configured for the Kanister controller. See [RBAC Configuration](rbac)
 - Access to an S3 bucket and credentials.
 
+## Configure RBAC for the application namespace
+
+The application in this tutorial runs in the `default` namespace. Recent
+Kanister Helm charts do not grant the controller cluster-wide `edit`
+permissions, so create a `RoleBinding` in that namespace before running
+actions:
+
+```bash
+kubectl create rolebinding kanister-default-edit --clusterrole=edit \
+  --serviceaccount=kanister:kanister-kanister-operator \
+  --namespace=default
+```
+
+This command assumes that Kanister was installed in the `kanister` namespace
+with the release name `kanister`, as shown in the [installation guide](install).
+Adjust the service account namespace and name if your installation differs.
+For granular permissions or applications in other namespaces, see
+[RBAC Configuration](rbac).
+
 ## Example Application
 
 This tutorial begins by deploying a sample application. The application
