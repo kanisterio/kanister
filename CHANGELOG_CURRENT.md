@@ -1,24 +1,22 @@
 # Release Notes
 
-## 0.120.0
+## 0.121.0
 
 ## New Features
 
-<!-- releasenotes/notes/azure-federated-identity-sas-05a2214eadf859c8.yaml @ b'8958767636c088cec9251d03a38583a38e400e44' -->
-* Added support for Azure Workload (Federated) Identity when moving backup data to Azure Blob Storage. The controller mints a short-lived, container-scoped, least-privilege user-delegation SAS token and injects it into the data-mover pods, so no static storage account key is needed. The controller's managed identity must be able to fetch a user-delegation key on the storage account (e.g. the `Storage Blob Data Contributor` role).
+<!-- releasenotes/notes/conditional-phase-execution-b783ae3f5735dfb0.yaml @ b'7251e49afb096381f1fb2fa72f5ddb62f03a3c59' -->
+* Added an optional `if` field to phases and the `deferPhase` that runs the phase only when its template evaluates to `true`.
 
-<!-- releasenotes/notes/waitv2-render-timeout-bf427954363813e5.yaml @ b'58c883080158ae7d3ea49400c69f5fbec00c503d' -->
-* Added template support for the `timeout` argument of the `WaitV2` function [https://github.com/kanisterio/kanister/pull/4185](https://github.com/kanisterio/kanister/pull/4185)
+<!-- releasenotes/notes/pre-release-0.121.0-3b8bd6f1a2b437e3.yaml @ b'24b1b2ac8186c6d89987e6db0cdb814938c5d554' -->
+* Added support for conditional phase execution in ActionSets [https://github.com/kanisterio/kanister/pull/4226](https://github.com/kanisterio/kanister/pull/4226)
 
-## Upgrade Notes
+## Bug Fixes
 
-<!-- releasenotes/notes/pre-release-0.120.0-1b868fe733138f87.yaml @ b'5371a896abb4aa4dbe1e1829c3e9d1bbe3f37777' -->
-* Upgraded Go version to 1.27.3 [https://github.com/kanisterio/kanister/pull/4281](https://github.com/kanisterio/kanister/pull/4281)
+<!-- releasenotes/notes/pre-release-0.121.0-3b8bd6f1a2b437e3.yaml @ b'24b1b2ac8186c6d89987e6db0cdb814938c5d554' -->
+* Fixed logger settings to be synchronized with the logging configuration [https://github.com/kanisterio/kanister/pull/4249](https://github.com/kanisterio/kanister/pull/4249)
 
-## Deprecations
+<!-- releasenotes/notes/pre-release-0.121.0-3b8bd6f1a2b437e3.yaml @ b'24b1b2ac8186c6d89987e6db0cdb814938c5d554' -->
+* Fixed the S3 region lookup in `objectstore` to honour the proxy and default timeouts when `SkipSSLVerify` is set [https://github.com/kanisterio/kanister/pull/4271](https://github.com/kanisterio/kanister/pull/4271)
 
-<!-- releasenotes/notes/pre-release-0.120.0-1b868fe733138f87.yaml @ b'5371a896abb4aa4dbe1e1829c3e9d1bbe3f37777' -->
-* Remove build support for kafka-adobe-s3 connector image [https://github.com/kanisterio/kanister/pull/4115](https://github.com/kanisterio/kanister/pull/4115)
-
-<!-- releasenotes/notes/remove-repository-server-crd-3ff3016890.yaml @ b'5371a896abb4aa4dbe1e1829c3e9d1bbe3f37777' -->
-* Clean up stale code for `repositoryserver`.
+<!-- releasenotes/notes/pre-release-0.121.0-3b8bd6f1a2b437e3.yaml @ b'24b1b2ac8186c6d89987e6db0cdb814938c5d554' -->
+* Fixed `PostgresDB.Ping` succeeding against the temporary init server of Bitnami images [https://github.com/kanisterio/kanister/pull/4286](https://github.com/kanisterio/kanister/pull/4286)
