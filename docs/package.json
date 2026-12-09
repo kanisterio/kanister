@@ -1,7 +1,12 @@
 {
   "devDependencies": {
-    "vitepress": "1.0.0-rc.40",
-    "vue": "^3.4.15"
+    "vitepress": "1.6.4",
+    "vue": "^3.5.42"
+  },
+  "pnpm": {
+    "overrides": {
+      "vite": "^6.4.6"
+    }
   },
   "scripts": {
     "docs:dev": "vitepress dev",
