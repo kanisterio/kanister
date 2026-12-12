@@ -1,4 +1,4 @@
-FROM redis:8.10.3@sha256:1f88291b4c57bdf249f02eb085a8669889b2d2954e91d4de5118a5da6b78dd53
+FROM redis:8.12.0@sha256:56a1737794e36c3ebe8a4544a8ab421af3ab1a6488fb2238aec228c404933fed
 
 RUN apt update
 RUN apt install -y npm bash curl redis-tools
