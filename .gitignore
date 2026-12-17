@@ -12,3 +12,4 @@
 CHANGELOG.rst
 CHANGELOG_CURRENT.rst
 /helm_package
+.vscode/*
