@@ -16,13 +16,19 @@ package kube
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path"
+	"sync/atomic"
+	"time"
 
 	"github.com/kanisterio/errkit"
 	"gopkg.in/check.v1"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/kubernetes/fake"
 	"k8s.io/client-go/testing"
 
@@ -198,4 +204,136 @@ func afterPodRunTestKeyPresentFunc(labelKey, expectedLabelValue string, isLabelE
 		}
 		return nil, nil
 	}
+}
+
+type stopRetryFakePodController struct {
+	*FakePodController
+	pod       *corev1.Pod
+	stopPodFn func(ctx context.Context, stopTimeout time.Duration, gracePeriodSeconds int64) error
+}
+
+func (f *stopRetryFakePodController) Pod() *corev1.Pod {
+	return f.pod
+}
+
+func (f *stopRetryFakePodController) StopPod(ctx context.Context, stopTimeout time.Duration, gracePeriodSeconds int64) error {
+	return f.stopPodFn(ctx, stopTimeout, gracePeriodSeconds)
+}
+
+func newTestRunningPod() *corev1.Pod {
+	return &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{
+			Namespace: podRunnerNS,
+			Name:      podName,
+		},
+		Spec: corev1.PodSpec{
+			Containers: []corev1.Container{
+				{Name: "container"},
+			},
+		},
+	}
+}
+
+func (s *PodRunnerTestSuite) TestPodRunnerStopPodRetriesOnTransientFailure(c *check.C) {
+	var attempts atomic.Int32
+	deleted := make(chan struct{})
+
+	fpc := &stopRetryFakePodController{
+		FakePodController: &FakePodController{},
+		pod:               newTestRunningPod(),
+		stopPodFn: func(ctx context.Context, stopTimeout time.Duration, gracePeriodSeconds int64) error {
+			if attempts.Add(1) < 3 {
+				return errors.New("connect: connection refused")
+			}
+			close(deleted)
+			return nil
+		},
+	}
+
+	pr := &podRunner{
+		pc:                fpc,
+		stopPodTimeout:    2 * time.Second,
+		stopPodBackoffMin: 5 * time.Millisecond,
+		stopPodBackoffMax: 20 * time.Millisecond,
+	}
+
+	_, err := pr.Run(context.Background(), func(ctx context.Context, pc PodController) (map[string]interface{}, error) {
+		return nil, nil
+	})
+	c.Assert(err, check.IsNil)
+
+	select {
+	case <-deleted:
+	case <-time.After(2 * time.Second):
+		c.Fatal("timed out waiting for StopPod retry to succeed")
+	}
+	c.Assert(attempts.Load(), check.Equals, int32(3))
+}
+
+func (s *PodRunnerTestSuite) TestPodRunnerStopPodNotFoundDoesNotRetry(c *check.C) {
+	var attempts atomic.Int32
+	called := make(chan struct{}, 1)
+
+	fpc := &stopRetryFakePodController{
+		FakePodController: &FakePodController{},
+		pod:               newTestRunningPod(),
+		stopPodFn: func(ctx context.Context, stopTimeout time.Duration, gracePeriodSeconds int64) error {
+			attempts.Add(1)
+			select {
+			case called <- struct{}{}:
+			default:
+			}
+			return apierrors.NewNotFound(schema.GroupResource{Resource: "pods"}, podName)
+		},
+	}
+
+	pr := &podRunner{
+		pc:                fpc,
+		stopPodTimeout:    2 * time.Second,
+		stopPodBackoffMin: 5 * time.Millisecond,
+		stopPodBackoffMax: 10 * time.Millisecond,
+	}
+
+	_, err := pr.Run(context.Background(), func(ctx context.Context, pc PodController) (map[string]interface{}, error) {
+		return nil, nil
+	})
+	c.Assert(err, check.IsNil)
+
+	select {
+	case <-called:
+	case <-time.After(2 * time.Second):
+		c.Fatal("timed out waiting for StopPod to be called")
+	}
+	// Give enough time for a retry to occur if NotFound were erroneously retried.
+	time.Sleep(40 * time.Millisecond)
+	c.Assert(attempts.Load(), check.Equals, int32(1))
+}
+
+func (s *PodRunnerTestSuite) TestPodRunnerStopPodPersistentErrorExitsOnTimeout(c *check.C) {
+	var attempts atomic.Int32
+
+	fpc := &stopRetryFakePodController{
+		FakePodController: &FakePodController{},
+		pod:               newTestRunningPod(),
+		stopPodFn: func(ctx context.Context, stopTimeout time.Duration, gracePeriodSeconds int64) error {
+			attempts.Add(1)
+			return errors.New("connect: connection refused")
+		},
+	}
+
+	pr := &podRunner{
+		pc:                fpc,
+		stopPodTimeout:    80 * time.Millisecond,
+		stopPodBackoffMin: 5 * time.Millisecond,
+		stopPodBackoffMax: 15 * time.Millisecond,
+	}
+
+	start := time.Now()
+	err := pr.stopPodWithRetry(podName)
+	elapsed := time.Since(start)
+
+	c.Assert(err, check.NotNil)
+	c.Assert(errors.Is(err, context.DeadlineExceeded), check.Equals, true)
+	c.Assert(attempts.Load() >= 2, check.Equals, true)
+	c.Assert(elapsed < time.Second, check.Equals, true)
 }
