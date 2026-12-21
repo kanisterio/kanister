@@ -346,50 +346,96 @@ func FetchPods(cli kubernetes.Interface, namespace string, uid types.UID) (runni
 	return runningPods, notRunningPods, nil
 }
 
-func ScaleStatefulSet(ctx context.Context, kubeCli kubernetes.Interface, namespace string, name string, replicas int32, waitForReady bool) error {
-	ss, err := kubeCli.AppsV1().StatefulSets(namespace).Get(ctx, name, metav1.GetOptions{})
-	if err != nil {
-		return errkit.Wrap(err, "Could not get Statefulset", "namespace", namespace, "name", name)
+// A retry must not scale a replacement workload with the same name.
+func checkScaleTargetUID(expected *types.UID, current types.UID) error {
+	if *expected != "" && *expected != current {
+		return errkit.New("Workload was replaced while scaling")
 	}
-	ss.Spec.Replicas = &replicas
-	_, err = kubeCli.AppsV1().StatefulSets(namespace).Update(ctx, ss, metav1.UpdateOptions{})
-	if err != nil {
-		return errkit.Wrap(err, "Could not update Statefulset", "namespace", namespace, "name", name)
-	}
-	if !waitForReady {
+
+	*expected = current
+	return nil
+}
+
+const scaleUpdateRetries = 5
+
+func isRetryableScaleError(err error) bool {
+	return apierrors.IsConflict(err) ||
+		apierrors.IsInternalError(err) ||
+		apierrors.IsServiceUnavailable(err) ||
+		apierrors.IsTooManyRequests(err) ||
+		apierrors.IsServerTimeout(err) ||
+		apierrors.IsTimeout(err)
+}
+
+// Retry the entire read-modify-write operation so each attempt uses
+// the latest resource version.
+func retryScaleUpdate(ctx context.Context, update func() error) error {
+	return poll.WaitWithRetries(ctx, scaleUpdateRetries, isRetryableScaleError, func(ctx context.Context) (bool, error) {
+		if err := ctx.Err(); err != nil {
+			return false, err
+		}
+		err := update()
+		return err == nil, err
+	})
+}
+
+// scaleWorkload sets the replica count of a workload. Each attempt reads the
+// workload again, so a retry after a conflict uses the latest resource version.
+func scaleWorkload[T metav1.Object](
+	ctx context.Context,
+	kind, namespace, name string,
+	get func(context.Context, string, metav1.GetOptions) (T, error),
+	update func(context.Context, T, metav1.UpdateOptions) (T, error),
+	setReplicas func(T),
+) error {
+	var uid types.UID
+	return retryScaleUpdate(ctx, func() error {
+		obj, err := get(ctx, name, metav1.GetOptions{})
+		if err != nil {
+			return errkit.Wrap(err, "Could not get "+kind, "namespace", namespace, "name", name)
+		}
+
+		if err := checkScaleTargetUID(&uid, obj.GetUID()); err != nil {
+			return err
+		}
+
+		setReplicas(obj)
+		if _, err := update(ctx, obj, metav1.UpdateOptions{}); err != nil {
+			return errkit.Wrap(err, "Could not update "+kind, "namespace", namespace, "name", name)
+		}
 		return nil
+	})
+}
+
+func ScaleStatefulSet(ctx context.Context, kubeCli kubernetes.Interface, namespace string, name string, replicas int32, waitForReady bool) error {
+	client := kubeCli.AppsV1().StatefulSets(namespace)
+	err := scaleWorkload(ctx, "Statefulset", namespace, name, client.Get, client.Update, func(ss *appsv1.StatefulSet) {
+		ss.Spec.Replicas = &replicas
+	})
+	if err != nil || !waitForReady {
+		return err
 	}
 	return WaitOnStatefulSetReady(ctx, kubeCli, namespace, name)
 }
 
 func ScaleDeployment(ctx context.Context, kubeCli kubernetes.Interface, namespace string, name string, replicas int32, waitForReady bool) error {
-	d, err := kubeCli.AppsV1().Deployments(namespace).Get(ctx, name, metav1.GetOptions{})
-	if err != nil {
-		return errkit.Wrap(err, "Could not get Deployment", "namespace", namespace, "name", name)
-	}
-	d.Spec.Replicas = &replicas
-	_, err = kubeCli.AppsV1().Deployments(namespace).Update(ctx, d, metav1.UpdateOptions{})
-	if err != nil {
-		return errkit.Wrap(err, "Could not update Deployment", "namespace", namespace, "name", name)
-	}
-	if !waitForReady {
-		return nil
+	client := kubeCli.AppsV1().Deployments(namespace)
+	err := scaleWorkload(ctx, "Deployment", namespace, name, client.Get, client.Update, func(d *appsv1.Deployment) {
+		d.Spec.Replicas = &replicas
+	})
+	if err != nil || !waitForReady {
+		return err
 	}
 	return WaitOnDeploymentReady(ctx, kubeCli, namespace, name)
 }
 
 func ScaleDeploymentConfig(ctx context.Context, kubeCli kubernetes.Interface, osCli osversioned.Interface, namespace string, name string, replicas int32, waitForReady bool) error {
-	dc, err := osCli.AppsV1().DeploymentConfigs(namespace).Get(ctx, name, metav1.GetOptions{})
-	if err != nil {
-		return errkit.Wrap(err, "Could not get DeploymentConfig", "namespace", namespace, "name", name)
-	}
-	dc.Spec.Replicas = replicas
-	_, err = osCli.AppsV1().DeploymentConfigs(namespace).Update(ctx, dc, metav1.UpdateOptions{})
-	if err != nil {
-		return errkit.Wrap(err, "Could not update DeploymentConfig", "namespace", namespace, "name", name)
-	}
-	if !waitForReady {
-		return nil
+	client := osCli.AppsV1().DeploymentConfigs(namespace)
+	err := scaleWorkload(ctx, "DeploymentConfig", namespace, name, client.Get, client.Update, func(dc *osAppsv1.DeploymentConfig) {
+		dc.Spec.Replicas = replicas
+	})
+	if err != nil || !waitForReady {
+		return err
 	}
 	return WaitOnDeploymentConfigReady(ctx, osCli, kubeCli, namespace, name)
 }
