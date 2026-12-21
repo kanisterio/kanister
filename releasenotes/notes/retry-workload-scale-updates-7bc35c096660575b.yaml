@@ -1,4 +1,4 @@
 ---
 fixes:
   - Fixed an issue where a transient API error or conflict during
-    ScaleWorkload could leave a workload scaled down after a backup.
+    ScaleWorkload could leave a workload scaled down.
