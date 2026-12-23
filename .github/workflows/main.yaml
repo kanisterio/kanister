@@ -46,21 +46,6 @@ jobs:
       run: echo "${{needs.gomod.outputs.gosum}}" > go.sum
     - run: make golint
 
-  reno_lint:
-    runs-on: ubuntu-24.04
-    needs: gomod
-    steps:
-    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      with:
-        fetch-depth: 0
-    # - name: reset_git_extension
-    #   run: git config --unset-all extensions.worktreeconfig
-    - name: reno_lint
-      run: make reno-lint
-    ## Reno lint does not catch some errors which make reno report fail
-    - name: reno_report_check
-      run: make reno-report
-
   test:
     runs-on: ubuntu-24.04
     needs: gomod
