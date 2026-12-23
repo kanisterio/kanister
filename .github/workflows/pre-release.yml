@@ -40,7 +40,6 @@ jobs:
         echo "current_tag=${CURRENT_TAG}" >> $GITHUB_OUTPUT
         echo ./build/bump_version.sh "${CURRENT_TAG}" "${RELEASE_TAG}"
         ./build/bump_version.sh "${CURRENT_TAG}" "${RELEASE_TAG}"
-        make reno-report VERSION="${RELEASE_TAG}"
     - name: commit_changes
       run: |
         git config --global user.name 'Kasten Production'
@@ -54,9 +53,18 @@ jobs:
       run: |
         echo "Update version to ${RELEASE_TAG}" > PR_BODY_FILE
         echo "" >> PR_BODY_FILE
-        echo "Please check the changelog for the following merges:" >> PR_BODY_FILE
-        export CURRENT_TAG=$(git describe --abbrev=0 --tags)
-        git log ${CURRENT_TAG}..kan-docs-${PRERELEASE_DOCS_BRANCH}-${RELEASE_TAG} --pretty="- %h: %s"  | grep -v ': test' | grep -v ': doc' | grep -v ': build' | grep -v ': deps'  >> PR_BODY_FILE
+        echo "Preview of the release notes. To change them, edit the titles and labels of the listed PRs before merging this one. See RELEASE.md#release-notes." >> PR_BODY_FILE
+        echo "" >> PR_BODY_FILE
+        # Drop the @ from author names so that the preview does not notify them
+        gh api "repos/${GITHUB_REPOSITORY}/releases/generate-notes" \
+          -f tag_name="${RELEASE_TAG}" \
+          -f target_commitish="${GITHUB_SHA}" \
+          -f previous_tag_name="${CURRENT_TAG}" \
+          --jq .body > RELEASE_NOTES_PREVIEW
+        sed -E 's/ by @([^ ]+) in / by \1 in /; s/^\* @([^ ]+) made /* \1 made /' RELEASE_NOTES_PREVIEW >> PR_BODY_FILE
+      env:
+        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        CURRENT_TAG: ${{ steps.bump_version.outputs.current_tag }}
     - name: create_pr
       run: |
         gh pr create --title "pre-release: Update version to ${RELEASE_TAG}" -F PR_BODY_FILE --head "kan-docs-${PRERELEASE_DOCS_BRANCH}-${RELEASE_TAG}" --base master --reviewer PrasadG193,Shrekster --label kueue
