@@ -220,7 +220,7 @@ require (
 	github.com/aws/aws-sdk-go-v2/service/rds v1.138.0
 	github.com/aws/aws-sdk-go-v2/service/s3 v1.119.0
 	github.com/aws/aws-sdk-go-v2/service/sts v1.57.0
-	github.com/aws/smithy-go v1.30.1
+	github.com/aws/smithy-go v1.32.0
 )
 
 require (
