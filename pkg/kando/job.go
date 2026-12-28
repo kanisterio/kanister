@@ -31,6 +31,7 @@ const (
 	jobConfigFlagName      = "config-dir"
 	jobCredentialsFlagName = "credentials-dir"
 	jobStateFlagName       = "state-dir"
+	jobCacheFlagName       = "cache-dir"
 
 	// jobMarkerFile records in the state directory that a stream has started.
 	jobMarkerFile = "stream-started"
@@ -59,6 +60,7 @@ func newJobRunCommand() *cobra.Command {
 			configDir, _ := flags.GetString(jobConfigFlagName)
 			credentialsDir, _ := flags.GetString(jobCredentialsFlagName)
 			stateDir, _ := flags.GetString(jobStateFlagName)
+			cacheDir, _ := flags.GetString(jobCacheFlagName)
 			socket, _ := flags.GetString(jobSocketFlagName)
 			config, err := kandojob.ReadConfig(filepath.Join(configDir, kandojob.ConfigFile))
 			if err != nil {
@@ -69,6 +71,7 @@ func newJobRunCommand() *cobra.Command {
 				CredentialsPath: filepath.Join(credentialsDir, kandojob.CredentialsFile),
 				Socket:          socket,
 				Marker:          filepath.Join(stateDir, jobMarkerFile),
+				CacheDir:        cacheDir,
 				Log:             c.OutOrStdout(),
 			}
 			ctx, stop := signal.NotifyContext(c.Context(), syscall.SIGTERM, syscall.SIGINT)
@@ -79,6 +82,7 @@ func newJobRunCommand() *cobra.Command {
 	cmd.Flags().String(jobConfigFlagName, "", "Directory with the settings of the job")
 	cmd.Flags().String(jobCredentialsFlagName, "", "Directory with the credentials of the job")
 	cmd.Flags().String(jobStateFlagName, "", "Directory that is kept if the container restarts")
+	cmd.Flags().String(jobCacheFlagName, "", "Directory for the files of Kopia")
 	for _, name := range []string{jobConfigFlagName, jobCredentialsFlagName, jobStateFlagName} {
 		_ = cmd.MarkFlagRequired(name)
 	}

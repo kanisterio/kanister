@@ -17,6 +17,7 @@
 package fakes3
 
 import (
+	"bufio"
 	"bytes"
 	"crypto/md5" //nolint:gosec // S3 defines ETags as MD5 sums.
 	"encoding/hex"
@@ -137,8 +138,9 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	bucket, key, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/"), "/")
-	body, err := io.ReadAll(r.Body)
+	body, err := readBody(r)
 	if err != nil {
+		Fail(w, http.StatusBadRequest, "IncompleteBody")
 		return
 	}
 	s.mu.Lock()
@@ -156,6 +158,8 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case q.Has("uploads") || q.Has("uploadId"):
 		s.serveUpload(w, r, bucket, key, body)
+	case r.Method == http.MethodPut && r.Header.Get("If-None-Match") == "*" && objects[key].etag != "":
+		Fail(w, http.StatusPreconditionFailed, "PreconditionFailed")
 	case r.Method == http.MethodPut:
 		w.Header().Set("ETag", s.put(bucket, key, body))
 	case r.Method == http.MethodDelete:
@@ -163,6 +167,32 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	default:
 		serveObject(w, r, key, objects)
+	}
+}
+
+// readBody also decodes the chunks that some clients sign one by one:
+// "<size>;chunk-signature=<signature>\r\n<data>\r\n".
+func readBody(r *http.Request) ([]byte, error) {
+	if !strings.HasPrefix(r.Header.Get("X-Amz-Content-Sha256"), "STREAMING-") {
+		return io.ReadAll(r.Body)
+	}
+	in := bufio.NewReader(r.Body)
+	var body []byte
+	for {
+		line, err := in.ReadString('\n')
+		if err != nil {
+			return nil, err
+		}
+		size, _, _ := strings.Cut(strings.TrimSpace(line), ";")
+		n, err := strconv.ParseInt(size, 16, 32)
+		if err != nil || n == 0 {
+			return body, err
+		}
+		chunk := make([]byte, n+2)
+		if _, err := io.ReadFull(in, chunk); err != nil {
+			return nil, err
+		}
+		body = append(body, chunk[:n]...)
 	}
 }
 

@@ -45,6 +45,11 @@ const (
 	ReasonUploadFailed Reason = "UploadFailed"
 	// ReasonDownloadFailed means that the backup couldn't be read.
 	ReasonDownloadFailed Reason = "DownloadFailed"
+	// ReasonDeleteFailed means that a snapshot couldn't be deleted.
+	ReasonDeleteFailed Reason = "DeleteFailed"
+	// ReasonRepositoryUnavailable means that the Kopia repository doesn't exist,
+	// is damaged, or has another password.
+	ReasonRepositoryUnavailable Reason = "RepositoryUnavailable"
 	// ReasonInternal covers everything else, such as an invalid configuration.
 	ReasonInternal Reason = "Internal"
 )
@@ -60,6 +65,8 @@ type Result struct {
 	Path string `json:"path,omitempty"`
 	// Size is the number of bytes in the stream.
 	Size int64 `json:"size,omitempty"`
+	// Snapshot is the ID of a new Kopia snapshot.
+	Snapshot string `json:"snapshot,omitempty"`
 }
 
 // Succeeded returns whether the job did all it should.

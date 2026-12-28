@@ -236,6 +236,57 @@ func (s *StreamerSuite) TestS3Version(c *check.C) {
 	c.Assert(err, check.NotNil)
 }
 
+func (s *StreamerSuite) TestCreateS3Object(c *check.C) {
+	srv := fakes3.New(streamBucket)
+	defer srv.Close()
+	config := ProviderConfig{Type: ProviderTypeS3, Endpoint: srv.URL, Region: "us-east-1"}
+	create := func(name, data string) error {
+		return CreateS3Object(context.Background(), config, streamBucket, StaticSecret(awsSecret()), name, []byte(data))
+	}
+	c.Assert(create("/a", "1"), check.IsNil)
+	c.Assert(create("a", "2"), check.Equals, ErrObjectExists)
+	data, _ := srv.Object(streamBucket, "a")
+	c.Assert(string(data), check.Equals, "1")
+
+	// Somebody else creates the object after it was looked for.
+	srv.Intercept = func(_ http.ResponseWriter, r *http.Request) bool {
+		if r.Method == http.MethodPut {
+			srv.Put(streamBucket, "b", []byte("other"))
+		}
+		return false
+	}
+	c.Assert(create("b", "1"), check.Equals, ErrObjectExists)
+	data, _ = srv.Object(streamBucket, "b")
+	c.Assert(string(data), check.Equals, "other")
+
+	fail := func(method string, status int, code string) {
+		srv.Intercept = func(w http.ResponseWriter, r *http.Request) bool {
+			if r.Method != method || (method == http.MethodPut && r.Header.Get("If-None-Match") == "") {
+				return false
+			}
+			fakes3.Fail(w, status, code)
+			return true
+		}
+	}
+	// Some stores don't know conditions.
+	for i, code := range []string{"NotImplemented", "InvalidArgument"} {
+		fail(http.MethodPut, http.StatusBadRequest, code)
+		name := fmt.Sprintf("c%d", i)
+		c.Assert(create(name, "1"), check.IsNil)
+		data, _ = srv.Object(streamBucket, name)
+		c.Assert(string(data), check.Equals, "1")
+	}
+	fail(http.MethodPut, http.StatusForbidden, "AccessDenied")
+	c.Assert(create("d", "1"), check.ErrorMatches, "Failed to create the object.*")
+	fail(http.MethodHead, http.StatusForbidden, "AccessDenied")
+	c.Assert(create("d", "1"), check.NotNil)
+
+	config.Type = ProviderTypeGCS
+	c.Assert(create("d", "1"), check.NotNil)
+	gcs := StaticSecret(&Secret{Type: SecretTypeGcpServiceAccountKey, Gcp: &SecretGcp{ServiceKey: serviceAccountKey(c)}})
+	c.Assert(CreateS3Object(context.Background(), config, streamBucket, gcs, "d", nil), check.ErrorMatches, ".*isn't a store of the type S3.*")
+}
+
 func cutOff(w http.ResponseWriter, r *http.Request, data string, n int) {
 	from := 0
 	if rng := r.Header.Get("Range"); rng != "" {

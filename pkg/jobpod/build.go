@@ -60,6 +60,7 @@ const (
 	configVolume      = reservedNamePrefix + "job"
 	credentialsVolume = reservedNamePrefix + "credentials"
 	toolsVolume       = reservedNamePrefix + "tools"
+	cacheVolume       = reservedNamePrefix + "cache"
 
 	// sharedPath is the only folder that both containers see. It holds the
 	// socket and, unless the kando image is mounted, kando-pipe.
@@ -68,6 +69,7 @@ const (
 	configPath      = "/etc/kanister/job"
 	credentialsPath = "/etc/kanister/credentials"
 	statePath       = "/var/lib/kanister"
+	cachePath       = "/var/cache/kanister"
 	socketPath      = sharedPath + "/data.sock"
 
 	// kandoUser and sharedGroup have no meaning outside the pod. The group
@@ -87,6 +89,9 @@ const (
 var (
 	sharedSize = resource.MustParse("64Mi")
 	stateSize  = resource.MustParse("1Mi")
+	// cacheSize is more than Kopia uses, because Kubernetes evicts a pod that
+	// goes over it.
+	cacheSize = resource.MustParse("5Gi")
 )
 
 // layer is what one level, such as the Blueprint, says about the pod. It has the
@@ -111,6 +116,21 @@ type Spec struct {
 	Container      any
 	Pod            any
 	KandoResources any
+	// Kopia says that the backup is a snapshot. ValidateKopia describes it.
+	Kopia any
+}
+
+// kandoOnly says that an operation needs no command, and so no user image.
+func kandoOnly(op kandojob.Operation) bool {
+	return op == kandojob.OperationDelete
+}
+
+// mainContainer returns the name of the container that decides when a pod ends.
+func mainContainer(op kandojob.Operation) string {
+	if kandoOnly(op) {
+		return kandoContainer
+	}
+	return string(op)
 }
 
 // parsedSpec is a Spec that was checked on its own.
@@ -145,8 +165,8 @@ func (s Spec) parse() (*parsedSpec, error) {
 		decode("pod", s.Pod, &p.pod),
 		decode("kandoResources", s.KandoResources, &p.kandoResources),
 	)
-	if err != nil {
-		return nil, err
+	if err != nil || kandoOnly(s.Operation) {
+		return p, err
 	}
 	streams := []Stream{StreamStdout, StreamSocket}
 	if s.Operation == kandojob.OperationRestore {
@@ -199,6 +219,9 @@ func (p *parsedSpec) merge(settings *Settings, override map[string]any) (*corev1
 	}
 	merged := []byte("{}")
 	for _, l := range layers {
+		if kandoOnly(p.Operation) {
+			l.Containers = nil
+		}
 		patch, err := json.Marshal(l)
 		if err != nil {
 			return nil, errkit.Wrap(err, "Failed to merge the settings of the pod")
@@ -295,12 +318,12 @@ type podOptions struct {
 	timeout         time.Duration
 	// mountTools says that kando-pipe comes from an image volume.
 	mountTools bool
+	// cache says that kando needs space for the files of Kopia.
+	cache bool
 }
 
 // complete adds everything that Kanister decides to a merged pod.
 func (p *parsedSpec) complete(settings *Settings, spec *corev1.PodSpec, o podOptions) *corev1.Pod {
-	pipe := sharedPath + "/" + kandopipe.Name
-	mounts := []corev1.VolumeMount{{Name: sharedVolume, MountPath: sharedPath}}
 	spec.Volumes = append(spec.Volumes,
 		emptyDir(sharedVolume, sharedSize),
 		emptyDir(stateVolume, stateSize),
@@ -311,10 +334,29 @@ func (p *parsedSpec) complete(settings *Settings, spec *corev1.PodSpec, o podOpt
 			SecretName: credentialsName(o.name),
 		}}},
 	)
-
 	kando := kandoContainerFor(settings, spec.InitContainers)
+	if o.cache {
+		spec.Volumes = append(spec.Volumes, emptyDir(cacheVolume, cacheSize))
+		kando.VolumeMounts = append(kando.VolumeMounts, corev1.VolumeMount{Name: cacheVolume, MountPath: cachePath})
+		kando.Command = append(kando.Command, "--cache-dir="+cachePath)
+	}
+	if kandoOnly(p.Operation) {
+		// Nothing uses the socket, and the pod ends with this container.
+		kando.RestartPolicy, kando.StartupProbe = nil, nil
+		spec.InitContainers, spec.Containers = nil, []corev1.Container{kando}
+	} else {
+		p.addCommand(settings, spec, kando, o.mountTools)
+	}
+	return finishPod(settings, spec, o)
+}
+
+// addCommand sets up the container with the user's command, and the ones that
+// start before it.
+func (p *parsedSpec) addCommand(settings *Settings, spec *corev1.PodSpec, kando corev1.Container, mountTools bool) {
+	pipe := sharedPath + "/" + kandopipe.Name
+	mounts := []corev1.VolumeMount{{Name: sharedVolume, MountPath: sharedPath}}
 	spec.InitContainers = []corev1.Container{kando}
-	if o.mountTools {
+	if mountTools {
 		pipe = toolsPath + "/" + kandopipe.Name
 		mounts = append(mounts, corev1.VolumeMount{Name: toolsVolume, MountPath: toolsPath, ReadOnly: true})
 		spec.Volumes = append(spec.Volumes, corev1.Volume{Name: toolsVolume, VolumeSource: corev1.VolumeSource{Image: &corev1.ImageVolumeSource{
@@ -345,7 +387,9 @@ func (p *parsedSpec) complete(settings *Settings, spec *corev1.PodSpec, o podOpt
 		c.Command = append([]string{pipe, "receive", "--"}, c.Command...)
 	}
 	secureContainer(c)
+}
 
+func finishPod(settings *Settings, spec *corev1.PodSpec, o podOptions) *corev1.Pod {
 	no, yes := false, true
 	timeout := int64(o.timeout.Seconds())
 	grace := int64(terminationGracePeriod)

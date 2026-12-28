@@ -275,8 +275,9 @@ func (s *RunSuite) TestFailuresBeforeThePod(c *check.C) {
 		{func(f *fakePod) { f.Params.JobNamespace = "kanister"; f.Params.Target.Namespace = "kanister" }, ok, ReasonPodRejected, ".*namespace of Kanister itself.*"},
 		{func(f *fakePod) { s.settings(c, "") }, ok, ReasonPodRejected, ".*no backup namespace is set.*"},
 		{func(f *fakePod) { f.Params.Profile = nil }, ok, ReasonPodRejected, ".*needs a profile.*"},
-		{func(f *fakePod) { f.Params.Profile.Location.Type = crv1alpha1.LocationTypeKopia }, ok, ReasonPodRejected, ".*location of the type kopia.*"},
-		{func(f *fakePod) { f.Path = "" }, ok, ReasonPodRejected, "path is empty"},
+		{func(f *fakePod) { f.Params.Profile.Location.Type = crv1alpha1.LocationTypeKopia }, ok, ReasonPodRejected, ".*needs format: kopia"},
+		{func(f *fakePod) { f.Params.Profile.Location.Type = "tape" }, ok, ReasonPodRejected, ".*location of the type tape"},
+		{func(f *fakePod) { f.Path = "" }, ok, ReasonPodRejected, "the path of the backup is empty"},
 		{func(f *fakePod) { f.Timeout = time.Millisecond }, ok, ReasonPodRejected, "timeout.*"},
 		{func(f *fakePod) { f.Params.PodOverride = map[string]any{"volumes": nil} }, ok, ReasonPodRejected, ".*podOverride.*"},
 		{func(f *fakePod) { s.settings(c, "{namespace: b, allowedImages: [none]}") }, ok, ReasonPodRejected, ".*approved images.*"},
@@ -537,7 +538,7 @@ func (s *RunSuite) TestExplain(c *check.C) {
 	c.Assert(evaluate(op, outcome{lost: true}, nil).ExitCode, check.IsNil)
 	re := fail(ReasonInternalError, errors.New("detail"), "message")
 	c.Assert(re.Cause(), check.ErrorMatches, "detail")
-	c.Assert(Reasons(), check.HasLen, 15)
+	c.Assert(Reasons(), check.HasLen, 16)
 }
 
 func (s *RunSuite) TestCanceled(c *check.C) {
@@ -626,23 +627,27 @@ func (s *RunSuite) TestAzureIdentity(c *check.C) {
 		}
 		return "sas-" + account, nil
 	}
-	profile := param.Profile{
+	profile := &param.Profile{
 		Location: crv1alpha1.Location{Type: crv1alpha1.LocationTypeAzure, Bucket: "bucket"},
 		Credential: param.Credential{Type: param.CredentialTypeSecret, Secret: &corev1.Secret{
 			Type: "secrets.kanister.io/azure",
 			Data: map[string][]byte{"azure_storage_account_id": []byte("acct"), "azure_federated_identity": []byte("true")},
 		}},
 	}
-	creds, err := jobCredentials(context.Background(), profile, kandojob.OperationRestore)
+	credentials := func(op kandojob.Operation) (*kandojob.Credentials, error) {
+		r := newRun(nil, Request{Spec: Spec{Operation: op}, Params: param.TemplateParams{Profile: profile}})
+		return r.jobCredentials(context.Background())
+	}
+	creds, err := credentials(kandojob.OperationRestore)
 	c.Assert(err, check.IsNil)
 	c.Assert(creds.Storage.Azure.SASToken, check.Equals, "sas-acct")
 	c.Assert(time.Until(*creds.Expires) > 24*time.Hour, check.Equals, true)
 	c.Assert(got, check.Equals, objectstore.AzureSASPermissions{Read: true, List: true})
-	_, err = jobCredentials(context.Background(), profile, kandojob.OperationBackup)
+	_, err = credentials(kandojob.OperationBackup)
 	c.Assert(err, check.IsNil)
 	c.Assert(got.Write, check.Equals, true)
 	profile.Location.Bucket = "other"
-	_, err = jobCredentials(context.Background(), profile, kandojob.OperationBackup)
+	_, err = credentials(kandojob.OperationBackup)
 	c.Assert(err, check.NotNil)
 }
 
@@ -660,5 +665,5 @@ func (s *RunSuite) TestImageVolumes(c *check.C) {
 func (s *RunSuite) TestRunUsesTheAPI(c *check.C) {
 	req := Request{Spec: Spec{Operation: kandojob.OperationBackup}, Params: s.params()}
 	_, err := Run(context.Background(), fake.NewClientset(), req)
-	c.Assert(err, check.ErrorMatches, "PodRejected: path is empty")
+	c.Assert(err, check.ErrorMatches, "PodRejected: the path of the backup is empty")
 }

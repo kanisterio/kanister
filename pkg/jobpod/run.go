@@ -101,18 +101,30 @@ var active sync.Map
 // run is the state of one run.
 type run struct {
 	Request
+	// failedJob is the name of the pod whose snapshot is deleted. It is empty for
+	// a snapshot that the Blueprint names.
+	failedJob  string
 	cli        kubernetes.Interface
 	settings   *Settings
 	controller string
 	poll       time.Duration
 	// kandoLog returns the log of the kando container.
 	kandoLog func(ctx context.Context, previous bool) ([]byte, error)
+	// deletionLog replaces kandoLog for the pod of removeSnapshot in tests.
+	deletionLog func(ctx context.Context, previous bool) ([]byte, error)
+
+	// These are only set for Kopia.
+	kopia              *kandojob.Kopia
+	passwordSecret     *SecretKey
+	repositoryPassword string
 
 	pod         *corev1.Pod
 	inputs      *inputs
 	credentials *kandojob.Credentials
 	config      []byte
 	status      crv1alpha1.PhaseRun
+	// report says that the run is recorded in the ActionSet.
+	report bool
 
 	// secrets has the names of the Secrets that were created.
 	secrets []string
@@ -149,20 +161,10 @@ func (r *run) do(ctx context.Context) (*kandojob.Result, error) {
 	active.Store(name, true)
 	defer active.Delete(name)
 
-	var result *kandojob.Result
-	failure := r.prepare(ctx, name)
-	if failure == nil {
-		if err := Report(ctx, r.status); err != nil {
-			failure = fail(ReasonInternalError, err, "the run couldn't be recorded in the ActionSet")
-		}
-	}
-	if failure == nil {
-		result, failure = r.execute(ctx)
-	}
-
+	r.report = true
+	result, failure := r.attempt(ctx, name)
 	// Everything has to be cleaned up even if the ActionSet was deleted.
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
-	defer cancel()
+	ctx = context.WithoutCancel(ctx)
 	r.cleanup(ctx, result, failure)
 	end := metav1.Now()
 	r.status.EndTime = &end
@@ -180,6 +182,19 @@ func (r *run) do(ctx context.Context) (*kandojob.Result, error) {
 		return nil, failure
 	}
 	return result, nil
+}
+
+// attempt does everything except the cleanup.
+func (r *run) attempt(ctx context.Context, name string) (*kandojob.Result, *RunError) {
+	if failure := r.prepare(ctx, name); failure != nil {
+		return nil, failure
+	}
+	if r.report {
+		if err := Report(ctx, r.status); err != nil {
+			return nil, fail(ReasonInternalError, err, "the run couldn't be recorded in the ActionSet")
+		}
+	}
+	return r.execute(ctx)
 }
 
 // prepare does everything that can fail before a pod exists.
@@ -203,11 +218,8 @@ func (r *run) prepare(ctx context.Context, name string) *RunError {
 	if r.Params.Profile == nil {
 		return fail(ReasonPodRejected, nil, "the action needs a profile")
 	}
-	if _, err := location.ProviderConfig(r.Params.Profile.Location, r.Params.Profile.SkipSSLVerify); err != nil {
-		return fail(ReasonPodRejected, err, "backups can't be stored in a location of the type %s", r.Params.Profile.Location.Type)
-	}
-	if r.Path == "" {
-		return fail(ReasonPodRejected, nil, "path is empty")
+	if err := r.prepareLocation(name); err != nil {
+		return err
 	}
 	if err := r.build(name, app); err != nil {
 		return fail(ReasonPodRejected, err, "%s", oneLine(err))
@@ -215,20 +227,51 @@ func (r *run) prepare(ctx context.Context, name string) *RunError {
 	if err := r.inputs.read(ctx, r.cli); err != nil {
 		return fail(ReasonInputNotReadable, err, "%s", err.Error())
 	}
-	if r.credentials, err = jobCredentials(ctx, *r.Params.Profile, r.Operation); err != nil {
+	if r.passwordSecret != nil {
+		if r.repositoryPassword, err = r.password(ctx); err != nil {
+			return fail(ReasonInputNotReadable, err, "%s", err.Error())
+		}
+	}
+	if r.credentials, err = r.jobCredentials(ctx); err != nil {
 		return fail(r.storageReason(), err, "Kanister couldn't get credentials for the storage")
 	}
-	if r.Operation == kandojob.OperationBackup {
+	if r.Operation == kandojob.OperationBackup && r.kopia == nil {
 		r.before, r.beforeErr = location.ObjectVersion(ctx, *r.Params.Profile, r.credentials.Storage, r.Path)
 	}
 	return nil
 }
 
-func (r *run) storageReason() Reason {
-	if r.Operation == kandojob.OperationRestore {
-		return ReasonDownloadFailed
+// prepareLocation finds out where the backup is.
+func (r *run) prepareLocation(name string) *RunError {
+	server := r.Params.Profile.Location.Type == crv1alpha1.LocationTypeKopia
+	if _, err := location.ProviderConfig(r.Params.Profile.Location, r.Params.Profile.SkipSSLVerify); err != nil && !server {
+		return fail(ReasonPodRejected, err, "backups can't be stored in a location of the type %s", r.Params.Profile.Location.Type)
 	}
-	return ReasonUploadFailed
+	if server && r.Kopia == nil {
+		return fail(ReasonPodRejected, nil, "the profile of a Kopia server needs format: kopia")
+	}
+	if r.Kopia != nil {
+		if err := r.prepareKopia(name); err != nil {
+			return fail(ReasonPodRejected, err, "%s", oneLine(err))
+		}
+	}
+	// The snapshots of a server have no path.
+	if err := checkPath(r.Path); err != nil && (!server || !usesSnapshot(r.Operation) || r.Path != "") {
+		return fail(ReasonPodRejected, err, "%s", err.Error())
+	}
+	r.status.Path = r.Path
+	return nil
+}
+
+func (r *run) storageReason() Reason {
+	switch r.Operation {
+	case kandojob.OperationRestore:
+		return ReasonDownloadFailed
+	case kandojob.OperationDelete:
+		return ReasonDeleteFailed
+	default:
+		return ReasonUploadFailed
+	}
 }
 
 // build makes the pod and finds its inputs.
@@ -258,6 +301,7 @@ func (r *run) build(name, app string) error {
 		labels:      r.labels(app),
 		annotations: r.annotations(),
 		timeout:     r.Timeout,
+		cache:       r.kopia != nil,
 		mountTools:  r.settings.PipeDelivery == PipeDeliveryAuto && supportsImageVolumes(r.cli),
 	})
 	r.config, err = json.Marshal(kandojob.Config{
@@ -265,6 +309,7 @@ func (r *run) build(name, app string) error {
 		Location:      r.Params.Profile.Location,
 		SkipSSLVerify: r.Params.Profile.SkipSSLVerify,
 		Path:          r.Path,
+		Kopia:         r.kopia,
 	})
 	return err
 }
@@ -447,7 +492,7 @@ func (r *run) wait(ctx context.Context) outcome {
 // kandoResult reads the result of the kando container. If the container was
 // restarted, the result is in the log from before.
 func (r *run) kandoResult(ctx context.Context, pod *corev1.Pod) (*kandojob.Result, error) {
-	status := containerStatus(pod.Status.InitContainerStatuses, kandoContainer)
+	status := kandoStatus(pod)
 	if status == nil || status.State.Waiting != nil && status.RestartCount == 0 {
 		return nil, nil
 	}
@@ -479,12 +524,18 @@ func (r *run) findResult(ctx context.Context, previous bool) (result *kandojob.R
 }
 
 // jobCredentials returns what kando needs to use the storage of a Profile.
-func jobCredentials(ctx context.Context, profile param.Profile, op kandojob.Operation) (*kandojob.Credentials, error) {
+func (r *run) jobCredentials(ctx context.Context) (*kandojob.Credentials, error) {
+	profile := r.Params.Profile
+	c := &kandojob.Credentials{}
+	r.addKopiaCredentials(c)
+	if profile.Location.Type == crv1alpha1.LocationTypeKopia {
+		return c, nil
+	}
 	permissions := objectstore.AllAzureSASPermissions()
-	if op == kandojob.OperationRestore {
+	if r.Operation == kandojob.OperationRestore {
 		permissions = objectstore.AzureSASPermissions{Read: true, List: true}
 	}
-	secret, expires, err := location.Secret(ctx, profile)
+	secret, expires, err := location.Secret(ctx, *profile)
 	if err != nil {
 		return nil, err
 	}
@@ -496,7 +547,7 @@ func jobCredentials(ctx context.Context, profile param.Profile, op kandojob.Oper
 		}
 		expires = time.Now().Add(objectstore.AzureSASValidity)
 	}
-	c := &kandojob.Credentials{Storage: secret}
+	c.Storage = secret
 	if !expires.IsZero() {
 		c.Expires = &expires
 	}

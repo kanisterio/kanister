@@ -45,6 +45,8 @@ const (
 	ReasonRepositoryUnavailable Reason = "RepositoryUnavailable"
 	// ReasonDownloadFailed means that the backup couldn't be read.
 	ReasonDownloadFailed Reason = "DownloadFailed"
+	// ReasonDeleteFailed means that a snapshot couldn't be deleted.
+	ReasonDeleteFailed Reason = "DeleteFailed"
 	// ReasonKandoFailed means that the kando container crashed.
 	ReasonKandoFailed Reason = "KandoFailed"
 	// ReasonTimedOut means that the run took longer than its timeout.
@@ -64,7 +66,7 @@ func Reasons() []Reason {
 	return []Reason{
 		ReasonInputNotReadable, ReasonPodRejected, ReasonPodNotStarted, ReasonCommandFailed,
 		ReasonCommandOutOfMemory, ReasonNoDataSaved, ReasonUploadFailed, ReasonRepositoryUnavailable,
-		ReasonDownloadFailed, ReasonKandoFailed, ReasonTimedOut, ReasonPodLost,
+		ReasonDownloadFailed, ReasonDeleteFailed, ReasonKandoFailed, ReasonTimedOut, ReasonPodLost,
 		ReasonControllerRestarted, ReasonCanceled, ReasonInternalError,
 	}
 }

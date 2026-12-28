@@ -35,17 +35,30 @@ import (
 // cleanup removes what a run leaves behind. A failed pod can be kept for its
 // logs, but never its Secrets.
 func (r *run) cleanup(ctx context.Context, result *kandojob.Result, failure *RunError) {
+	parent := ctx
+	ctx, cancel := context.WithTimeout(parent, cleanupTimeout)
+	defer cancel()
 	gone := !r.podExists
 	if r.podExists && !r.keepPod(failure) {
 		gone = r.deletePod(ctx)
 	}
-	if failure != nil && r.Operation == kandojob.OperationBackup && r.mayHaveData {
+	partial := failure != nil && r.Operation == kandojob.OperationBackup && r.mayHaveData
+	if partial && r.kopia == nil {
 		r.status.LeftBehind = !r.removePartial(ctx, result, gone)
 	}
 	for _, name := range r.secrets {
 		if err := deleteSecret(ctx, r.cli, r.pod.Namespace, name); err != nil {
 			log.Error().WithContext(ctx).WithError(err).Print("A Secret of a job couldn't be deleted")
 		}
+	}
+	// kando saves no snapshot if it reports a failure. Unused data stays in the
+	// repository until its maintenance runs.
+	if partial && r.kopia != nil && (result == nil || result.Succeeded()) {
+		err := r.removeSnapshot(parent)
+		if err != nil {
+			log.Error().WithContext(ctx).WithError(err).Print("The snapshot of a failed job couldn't be deleted")
+		}
+		r.status.LeftBehind = err != nil || !gone && !r.ended
 	}
 }
 

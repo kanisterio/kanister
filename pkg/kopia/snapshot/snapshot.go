@@ -63,6 +63,12 @@ func SnapshotSource(
 		return "", 0, errkit.Wrap(err, "Failed to upload the kopia snapshot")
 	}
 
+	// Kopia returns no error for files that it couldn't read, or if it stopped
+	// early. Such a snapshot must not be saved, because it looks like a good one.
+	if err := checkComplete(manifest); err != nil {
+		return "", 0, err
+	}
+
 	manifest.Description = description
 
 	if _, err := snapshot.SaveSnapshot(ctx, rep, manifest); err != nil {
@@ -83,16 +89,16 @@ func SnapshotSource(
 		return "", 0, errkit.Wrap(ferr, "Failed to flush kopia repository")
 	}
 
-	return reportStatus(ctx, snapshotStartTime, manifest)
+	fmt.Printf("\nCreated snapshot with root %v and ID %v in %v\n", manifest.RootObjectID(), manifest.ID, time.Since(snapshotStartTime).Truncate(time.Second))
+
+	return string(manifest.ID), manifest.Stats.TotalFileSize, nil
 }
 
-func reportStatus(ctx context.Context, snapshotStartTime time.Time, manifest *snapshot.Manifest) (string, int64, error) {
-	manifestID := manifest.ID
-	snapSize := manifest.Stats.TotalFileSize
-
-	fmt.Printf("\nCreated snapshot with root %v and ID %v in %v\n", manifest.RootObjectID(), manifestID, time.Since(snapshotStartTime).Truncate(time.Second))
-
-	// Even if the manifest is created, it might contain fatal errors and failed entries
+// checkComplete returns an error if the snapshot lacks data.
+func checkComplete(manifest *snapshot.Manifest) error {
+	if manifest.IncompleteReason != "" {
+		return errkit.New("The kopia snapshot is incomplete", "reason", manifest.IncompleteReason)
+	}
 	var errs []string
 	if ds := manifest.RootEntry.DirSummary; ds != nil {
 		for _, ent := range ds.FailedEntries {
@@ -100,10 +106,9 @@ func reportStatus(ctx context.Context, snapshotStartTime time.Time, manifest *sn
 		}
 	}
 	if len(errs) != 0 {
-		return "", 0, errkit.New(strings.Join(errs, "\n"))
+		return errkit.New(strings.Join(errs, "\n"))
 	}
-
-	return string(manifestID), snapSize, nil
+	return nil
 }
 
 // Delete deletes Kopia snapshot with given manifest ID

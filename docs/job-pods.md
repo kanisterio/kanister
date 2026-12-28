@@ -2,7 +2,8 @@
 
 `StreamBackup` and `StreamRestore` run a backup tool in an image that you
 choose, and move the data to or from object storage without giving that image
-the storage credentials.
+the storage credentials. `StreamDelete` deletes backups that were stored with
+[Kopia](#store-backups-with-kopia).
 
 Each run has its own pod with two containers:
 
@@ -220,6 +221,79 @@ script hides the failure of the first program in a pipe, and a partial backup
 looks complete.
 :::
 
+### Store backups with Kopia
+
+`StreamBackup` stores a backup as one object by default. With `format: kopia`, it
+adds a snapshot to a [Kopia](https://kopia.io) repository instead. The repository
+is encrypted, and stores the parts that several backups have in common only once.
+
+First create a password for the repository of each app, in the namespace of
+Kanister:
+
+```bash
+kubectl create secret generic orders-kopia --namespace kanister \
+  --from-literal=password="$(openssl rand -base64 32)"
+```
+
+::: danger
+Without this password, all backups in the repository are lost. Keep a copy of it
+in a safe place outside the cluster.
+:::
+
+If you [limited the access of the controller](#limit-the-access-of-the-controller),
+add the Secret to `rbac.storageSecrets`.
+
+`kopia` then replaces the `path` argument. The first backup creates the
+repository:
+
+```yaml
+actions:
+  backup:
+    outputArtifacts:
+      dump:
+        keyValue:
+          repositoryPath: "{{ .Phases.dump.Output.repositoryPath }}"
+        kopiaSnapshot: "{{ .Phases.dump.Output.kopiaSnapshot }}"
+    phases:
+    - func: StreamBackup
+      name: dump
+      args:
+        format: kopia
+        kopia:
+          repositoryPath: "kopia/{{ .StatefulSet.Namespace }}/{{ .StatefulSet.Name }}"
+          passwordSecret: {name: orders-kopia, key: password}
+        container:
+          image: postgres:17-alpine
+          command: ["pg_dump", "--format=custom", "--compress=0"]
+  delete:
+    inputArtifactNames: ["dump"]
+    phases:
+    - func: StreamDelete
+      name: remove
+      args:
+        format: kopia
+        kopia:
+          repositoryPath: "{{ .ArtifactsIn.dump.KeyValue.repositoryPath }}"
+          snapshot: "{{ .ArtifactsIn.dump.KopiaSnapshot }}"
+          passwordSecret: {name: orders-kopia, key: password}
+```
+
+`StreamRestore` has the same `kopia` arguments as `StreamDelete`.
+
+- Turn off the compression of your backup tool, as in this example. Kopia can't
+  find common parts in compressed data.
+- Use one repository for each app. Then the password of one app can't open the
+  backups of another.
+- Kanister doesn't run the maintenance of Kopia. Until an admin runs it, a deleted
+  snapshot still uses space. Connect with the Kopia CLI, claim the maintenance once
+  with `kopia maintenance set --owner=me`, and then run
+  `kopia maintenance run --full` regularly.
+- The endpoint of an S3 Profile can't have a path.
+
+If the Profile is for a Kopia server, set `format: kopia` and `path`. The server has
+the storage credentials and the password, so `repositoryPath` and `passwordSecret`
+aren't allowed. Restore and delete need only `kopia.snapshot`.
+
 ### Rules for commands and fields
 
 - `command` and `args` can't have `{{ }}` templates. Pass values with `env`
@@ -266,7 +340,9 @@ namespace, the path of the backup, and a reason code if it failed.
 | `CommandOutOfMemory` | The command used more memory than its limit |
 | `NoDataSaved` | The command succeeded, but sent no data |
 | `UploadFailed` | The storage refused the backup or wasn't reachable |
+| `RepositoryUnavailable` | The Kopia repository doesn't exist, isn't reachable or has another password |
 | `DownloadFailed` | The backup couldn't be read |
+| `DeleteFailed` | The snapshot couldn't be deleted |
 | `KandoFailed` | The `kando` container failed or ran out of memory |
 | `TimedOut` | The run took longer than its timeout |
 | `PodLost` | The pod was deleted or evicted, or its node failed |

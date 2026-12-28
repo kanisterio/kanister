@@ -44,6 +44,8 @@ type Job struct {
 	// Socket and Marker are explained in datasocket.Service.
 	Socket string
 	Marker string
+	// CacheDir is a folder for the files of Kopia.
+	CacheDir string
 	// Log is where the result goes.
 	Log io.Writer
 
@@ -72,6 +74,8 @@ func (j *Job) Run(ctx context.Context) error {
 	case OperationRestore:
 		service.Open = j.open
 		service.Sent = j.sent
+	case OperationDelete:
+		return j.report(j.delete(ctx))
 	default:
 		return j.report(nil, errkit.New("Unknown operation", "operation", j.Config.Operation))
 	}
@@ -182,6 +186,9 @@ func (s *sourceReader) Close() error {
 }
 
 func (j *Job) store(ctx context.Context) (store, error) {
+	if j.Config.Kopia != nil {
+		return &kopiaStore{job: j}, nil
+	}
 	streamer, err := j.streamer(ctx)
 	if err != nil {
 		return nil, err
@@ -235,10 +242,13 @@ var signedURL = regexp.MustCompile(`(?i)(sig=)[^&"\s]+`)
 func (j *Job) redact(message string) string {
 	message = signedURL.ReplaceAllString(message, "${1}[redacted]")
 	creds, err := ReadCredentials(j.CredentialsPath)
-	if err != nil || creds.Storage == nil {
+	if err != nil {
 		return message
 	}
-	var values []string
+	values := []string{creds.KopiaPassword}
+	if creds.Storage == nil {
+		creds.Storage = &objectstore.Secret{}
+	}
 	if s := creds.Storage.Aws; s != nil {
 		values = append(values, s.SecretAccessKey, s.SessionToken)
 	}

@@ -206,7 +206,9 @@ describes the setup, the allowed fields and the reasons for failures.
 
   | Argument       | Required | Type              | Description |
   | -------------- | :------: | ----------------- | ----------- |
-  | path           | Yes      | string            | path of the backup, below the prefix of the Profile |
+  | path           | Yes      | string            | path of the backup, below the prefix of the Profile. Not used if `kopia.repositoryPath` is set. |
+  | format         | No       | string            | how the backup is stored: `object` (default) or `kopia` |
+  | kopia          | No       | map               | `repositoryPath` and `passwordSecret` of the [Kopia repository](job-pods#store-backups-with-kopia) |
   | container      | Yes      | Container         | the image, command and inputs, with the field names of Kubernetes |
   | stream         | No       | string            | how the command sends the data: `stdout` (default) or `socket` |
   | pod            | No       | PodSpec           | scheduling, volumes and pull secrets, with the field names of Kubernetes |
@@ -219,8 +221,10 @@ Outputs:
 
   | Output | Type   | Description |
   | ------ | ------ | ----------- |
-  | path   | string | path of the backup |
+  | path   | string | path of the backup, if `format` is `object` |
   | size   | int    | size of the backup in bytes |
+  | repositoryPath | string | path of the repository, if `format` is `kopia` |
+  | kopiaSnapshot | string | description of the snapshot, if `format` is `kopia` |
 
 Example:
 
@@ -249,7 +253,9 @@ Example:
 ### StreamRestore
 
 StreamRestore reads a backup of StreamBackup and gives it to a restore command. It
-has the same arguments. `stream` is `stdin` (default) or `socket`.
+has the same arguments. `stream` is `stdin` (default) or `socket`. With
+`format: kopia`, it also needs `kopia.snapshot`, which is the `kopiaSnapshot` output
+of the backup.
 
 If the backup can't be read completely, the command is stopped and the phase fails.
 
@@ -271,7 +277,30 @@ If the backup can't be read completely, the command is stopped and the phase fai
         secret: {secretName: orders-mysql-restore}
 ```
 
-Use the [LocationDelete](#locationdelete) function to delete the backup.
+Use the [LocationDelete](#locationdelete) function to delete the backup, or
+StreamDelete if it was stored with Kopia.
+
+### StreamDelete
+
+StreamDelete deletes a Kopia snapshot of StreamBackup, in a pod that has only the
+`kando` container. It succeeds if the snapshot doesn't exist.
+
+  | Argument | Required | Type   | Description |
+  | -------- | :------: | ------ | ----------- |
+  | format   | Yes      | string | has to be `kopia` |
+  | kopia    | Yes      | map    | `repositoryPath`, `passwordSecret` and `snapshot` |
+  | timeout  | No       | string | longest time that the pod can run, such as `10m` |
+
+``` yaml
+- func: StreamDelete
+  name: remove
+  args:
+    format: kopia
+    kopia:
+      repositoryPath: "{{ .ArtifactsIn.dump.KeyValue.repositoryPath }}"
+      snapshot: "{{ .ArtifactsIn.dump.KopiaSnapshot }}"
+      passwordSecret: {name: orders-kopia, key: password}
+```
 
 ### ScaleWorkload
 

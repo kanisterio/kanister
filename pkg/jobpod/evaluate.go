@@ -45,6 +45,15 @@ func containerStatus(statuses []corev1.ContainerStatus, name string) *corev1.Con
 
 // commandStatus returns the status of the container with the user's command. It
 // is the only one that isn't an init container.
+// kandoStatus returns the status of the kando container. It is the only container
+// if there is no command.
+func kandoStatus(pod *corev1.Pod) *corev1.ContainerStatus {
+	if s := containerStatus(pod.Status.InitContainerStatuses, kandoContainer); s != nil {
+		return s
+	}
+	return containerStatus(pod.Status.ContainerStatuses, kandoContainer)
+}
+
 func commandStatus(pod *corev1.Pod) *corev1.ContainerStatus {
 	if len(pod.Status.ContainerStatuses) == 0 {
 		return nil
@@ -81,7 +90,7 @@ func evaluate(op kandojob.Operation, o outcome, result *kandojob.Result) *RunErr
 	if failure == nil {
 		return nil
 	}
-	if o.pod != nil && commandStarted(o.pod) {
+	if o.pod != nil && commandStarted(o.pod) && !kandoOnly(op) {
 		if t := commandStatus(o.pod).State.Terminated; t != nil && failure.ExitCode == nil {
 			failure.ExitCode = &t.ExitCode
 		}
@@ -102,7 +111,7 @@ func explain(op kandojob.Operation, o outcome, result *kandojob.Result) *RunErro
 	case o.crashing:
 		return fail(ReasonKandoFailed, nil, "the kando container crashed %d times before it was ready", kandoRestartLimit)
 	case o.stuck:
-		return fail(ReasonPodNotStarted, nil, "the %s container didn't start in time%s", op, waitingFor(o.pod))
+		return fail(ReasonPodNotStarted, nil, "the %s container didn't start in time%s", mainContainer(op), waitingFor(o.pod))
 	case o.late:
 		return fail(ReasonTimedOut, nil, "the pod didn't end in time")
 	default:
@@ -146,11 +155,26 @@ func explainFinished(op kandojob.Operation, pod *corev1.Pod, result *kandojob.Re
 	case pod.Status.Reason != "":
 		return fail(ReasonPodLost, nil, "the node stopped the pod: %s", pod.Status.Reason)
 	case exit == nil:
-		return fail(ReasonKandoFailed, nil, "the pod ended before the %s container started", op)
+		return fail(ReasonKandoFailed, nil, "the pod ended before the %s container started", mainContainer(op))
 	}
 	if failure := explainKando(result); failure != nil {
 		return failure
 	}
+	if kandoOnly(op) {
+		return explainKandoExit(exit, logErr)
+	}
+	return explainCommand(op, pod, exit, result, logErr)
+}
+
+// explainKandoExit is for pods in which only kando runs, and gave no reason.
+func explainKandoExit(exit *corev1.ContainerStateTerminated, logErr error) *RunError {
+	if exit.Reason == reasonOOMKilled {
+		return fail(ReasonKandoFailed, logErr, "the kando container ran out of memory")
+	}
+	return fail(ReasonKandoFailed, logErr, "the kando container ended without a result")
+}
+
+func explainCommand(op kandojob.Operation, pod *corev1.Pod, exit *corev1.ContainerStateTerminated, result *kandojob.Result, logErr error) *RunError {
 	switch {
 	case exit.Reason == reasonOOMKilled:
 		return fail(ReasonCommandOutOfMemory, nil, "the %s container ran out of memory", op)
@@ -180,6 +204,10 @@ func explainKando(result *kandojob.Result) *RunError {
 		return fail(ReasonUploadFailed, nil, "the storage didn't take the backup. The log of the kando container says why")
 	case kandojob.ReasonDownloadFailed:
 		return fail(ReasonDownloadFailed, nil, "the backup couldn't be read. The log of the kando container says why")
+	case kandojob.ReasonRepositoryUnavailable:
+		return fail(ReasonRepositoryUnavailable, nil, "the Kopia repository can't be opened. The log of the kando container says why")
+	case kandojob.ReasonDeleteFailed:
+		return fail(ReasonDeleteFailed, nil, "the snapshot couldn't be deleted. The log of the kando container says why")
 	case kandojob.ReasonInternal:
 		return fail(ReasonKandoFailed, nil, "the kando container failed. Its log says why")
 	default:
@@ -188,7 +216,7 @@ func explainKando(result *kandojob.Result) *RunError {
 }
 
 func kandoCrashed(pod *corev1.Pod) bool {
-	s := containerStatus(pod.Status.InitContainerStatuses, kandoContainer)
+	s := kandoStatus(pod)
 	if s == nil {
 		return false
 	}

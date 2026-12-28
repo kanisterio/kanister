@@ -26,6 +26,7 @@ import (
 	crv1alpha1 "github.com/kanisterio/kanister/pkg/apis/cr/v1alpha1"
 	"github.com/kanisterio/kanister/pkg/jobpod"
 	"github.com/kanisterio/kanister/pkg/kandojob"
+	"github.com/kanisterio/kanister/pkg/kopia/snapshot"
 	"github.com/kanisterio/kanister/pkg/kube"
 	"github.com/kanisterio/kanister/pkg/param"
 	"github.com/kanisterio/kanister/pkg/progress"
@@ -37,6 +38,8 @@ const (
 	StreamBackupFuncName = "StreamBackup"
 	// StreamRestoreFuncName gives the function name
 	StreamRestoreFuncName = "StreamRestore"
+	// StreamDeleteFuncName gives the function name
+	StreamDeleteFuncName = "StreamDelete"
 
 	// StreamArg says how the command and kando exchange the data
 	StreamArg = "stream"
@@ -50,16 +53,30 @@ const (
 	StreamPodArg = "pod"
 	// StreamKandoResourcesArg has the resources of the kando container
 	StreamKandoResourcesArg = "kandoResources"
+	// StreamFormatArg says how the backup is stored
+	StreamFormatArg = "format"
+	// StreamKopiaArg names the repository and the snapshot
+	StreamKopiaArg = "kopia"
+
+	// StreamFormatObject stores the backup as one object
+	StreamFormatObject = "object"
+	// StreamFormatKopia stores the backup as a Kopia snapshot
+	StreamFormatKopia = "kopia"
 
 	// StreamOutputPath is where the backup was stored
 	StreamOutputPath = "path"
 	// StreamOutputSize is the number of bytes that the command sent
 	StreamOutputSize = "size"
+	// StreamOutputRepositoryPath is where the Kopia repository is
+	StreamOutputRepositoryPath = "repositoryPath"
+	// StreamOutputKopiaSnapshot describes the snapshot
+	StreamOutputKopiaSnapshot = "kopiaSnapshot"
 )
 
 func init() {
 	_ = kanister.Register(&streamFunc{name: StreamBackupFuncName, operation: kandojob.OperationBackup, stream: jobpod.StreamStdout})
 	_ = kanister.Register(&streamFunc{name: StreamRestoreFuncName, operation: kandojob.OperationRestore, stream: jobpod.StreamStdin})
+	_ = kanister.Register(&streamFunc{name: StreamDeleteFuncName, operation: kandojob.OperationDelete})
 }
 
 var (
@@ -68,7 +85,8 @@ var (
 )
 
 // streamFunc runs a command in the user's own image. StreamBackup stores what the
-// command sends, and StreamRestore gives a backup to the command.
+// command sends, and StreamRestore gives a backup to the command. StreamDelete
+// deletes a Kopia snapshot and needs no command.
 type streamFunc struct {
 	name      string
 	operation kandojob.Operation
@@ -79,14 +97,22 @@ type streamFunc struct {
 
 func (f *streamFunc) Name() string { return f.name }
 
-func (*streamFunc) RequiredArgs() []string {
-	return []string{StreamPathArg, StreamContainerArg}
+func (f *streamFunc) RequiredArgs() []string {
+	if f.operation == kandojob.OperationDelete {
+		return []string{StreamFormatArg, StreamKopiaArg}
+	}
+	return []string{StreamContainerArg}
 }
 
-func (*streamFunc) Arguments() []string {
+func (f *streamFunc) Arguments() []string {
+	if f.operation == kandojob.OperationDelete {
+		return []string{StreamFormatArg, StreamKopiaArg, StreamTimeoutArg}
+	}
 	return []string{
 		StreamArg,
 		StreamPathArg,
+		StreamFormatArg,
+		StreamKopiaArg,
 		StreamTimeoutArg,
 		StreamContainerArg,
 		StreamPodArg,
@@ -113,14 +139,46 @@ func (f *streamFunc) Validate(args map[string]any) error {
 			return err
 		}
 	}
+	if err := f.validateFormat(args); err != nil {
+		return err
+	}
 	if err := f.ValidateRawArgs(args); err != nil {
 		return err
 	}
 	return f.spec(args).Validate()
 }
 
+// validateFormat checks the arguments that say where the backup is. The Profile
+// isn't known yet, and with a Kopia server the format needs path.
+func (f *streamFunc) validateFormat(args map[string]any) error {
+	kopiaArg, hasKopia := args[StreamKopiaArg]
+	_, hasPath := args[StreamPathArg]
+	format, _ := args[StreamFormatArg].(string)
+	switch {
+	case format == StreamFormatKopia:
+		if hasKopia {
+			return jobpod.ValidateKopia(f.operation, kopiaArg)
+		}
+		if f.operation == kandojob.OperationBackup && hasPath {
+			return nil
+		}
+		return errkit.New("format kopia needs the argument kopia")
+	case args[StreamFormatArg] != nil && format != StreamFormatObject || f.operation == kandojob.OperationDelete:
+		return errkit.New("format isn't supported", "format", args[StreamFormatArg])
+	case hasKopia:
+		return errkit.New("the argument kopia needs format: kopia")
+	case !hasPath:
+		return errkit.New("the argument path is required unless format is kopia")
+	default:
+		return nil
+	}
+}
+
 // ValidateRawArgs implements kanister.RawArgValidator.
 func (f *streamFunc) ValidateRawArgs(args map[string]any) error {
+	if f.operation == kandojob.OperationDelete {
+		return nil
+	}
 	return f.spec(args).CheckRaw()
 }
 
@@ -134,8 +192,11 @@ func (f *streamFunc) Exec(ctx context.Context, tp param.TemplateParams, args map
 	defer func() { f.progressPercent = progress.CompletedPercent }()
 
 	req := jobpod.Request{Spec: f.spec(args), Params: tp}
-	var err error
-	if err = Arg(args, StreamPathArg, &req.Path); err != nil {
+	err := f.validateFormat(args)
+	if err != nil {
+		return nil, err
+	}
+	if err = OptArg(args, StreamPathArg, &req.Path, ""); err != nil {
 		return nil, err
 	}
 	if req.Timeout, err = timeoutArg(args); err != nil {
@@ -152,13 +213,27 @@ func (f *streamFunc) Exec(ctx context.Context, tp param.TemplateParams, args map
 	if err != nil {
 		return nil, err
 	}
-	output := map[string]any{
-		StreamOutputSize:      result.Size,
-		FunctionOutputVersion: kanister.DefaultVersion,
+	return f.output(req, result)
+}
+
+func (f *streamFunc) output(req jobpod.Request, result *kandojob.Result) (map[string]any, error) {
+	output := map[string]any{FunctionOutputVersion: kanister.DefaultVersion}
+	if f.operation == kandojob.OperationDelete {
+		return output, nil
 	}
-	if f.operation == kandojob.OperationBackup {
+	output[StreamOutputSize] = result.Size
+	if f.operation == kandojob.OperationRestore {
+		return output, nil
+	}
+	if req.Kopia == nil {
 		output[StreamOutputPath] = result.Path
+		return output, nil
 	}
+	info, err := snapshot.MarshalKopiaSnapshot(&snapshot.SnapshotInfo{ID: result.Snapshot, LogicalSize: result.Size})
+	if err != nil {
+		return nil, err
+	}
+	output[StreamOutputRepositoryPath], output[StreamOutputKopiaSnapshot] = result.Path, info
 	return output, nil
 }
 
@@ -167,12 +242,20 @@ func (f *streamFunc) spec(args map[string]any) jobpod.Spec {
 	if s, ok := args[StreamArg]; ok {
 		stream = jobpod.Stream(fmt.Sprint(s))
 	}
+	var kopiaArg any
+	if args[StreamFormatArg] == StreamFormatKopia {
+		// The settings can be empty if the Profile has a server.
+		if kopiaArg = args[StreamKopiaArg]; kopiaArg == nil {
+			kopiaArg = map[string]any{}
+		}
+	}
 	return jobpod.Spec{
 		Operation:      f.operation,
 		Stream:         stream,
 		Container:      args[StreamContainerArg],
 		Pod:            args[StreamPodArg],
 		KandoResources: args[StreamKandoResourcesArg],
+		Kopia:          kopiaArg,
 	}
 }
 

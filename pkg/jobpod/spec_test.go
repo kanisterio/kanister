@@ -100,6 +100,17 @@ func specOf(op kandojob.Operation, stream Stream, m map[string]any) Spec {
 	return Spec{Operation: op, Stream: stream, Container: m["container"], Pod: m["pod"], KandoResources: m["kandoResources"]}
 }
 
+func (s *SpecSuite) TestValidateKopia(c *check.C) {
+	for op, tc := range map[kandojob.Operation]struct{ good, bad, message string }{
+		kandojob.OperationBackup:  {"{repositoryPath: '{{ .X }}'}", "{snapshot: a}", "kopia.snapshot isn't an argument.*"},
+		kandojob.OperationRestore: {"{snapshot: '{{ .X }}'}", "{repositoryPath: a}", "kopia.snapshot is required"},
+		kandojob.OperationDelete:  {"{snapshot: a}", "{other: a}", ".*other.*"},
+	} {
+		c.Assert(ValidateKopia(op, args(c, tc.good)), check.IsNil)
+		c.Assert(ValidateKopia(op, args(c, tc.bad)), check.ErrorMatches, tc.message)
+	}
+}
+
 const goodSpec = `
 container:
   image: postgres:17

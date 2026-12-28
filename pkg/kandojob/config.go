@@ -43,11 +43,13 @@ const (
 	OperationBackup Operation = "backup"
 	// OperationRestore sends a backup to the socket.
 	OperationRestore Operation = "restore"
+	// OperationDelete deletes a Kopia snapshot. It doesn't use the socket.
+	OperationDelete Operation = "delete"
 )
 
 // Operations returns all operations.
 func Operations() []Operation {
-	return []Operation{OperationBackup, OperationRestore}
+	return []Operation{OperationBackup, OperationRestore, OperationDelete}
 }
 
 // Config describes a job. It holds nothing secret.
@@ -58,11 +60,32 @@ type Config struct {
 	SkipSSLVerify bool `json:"skipSSLVerify,omitempty"`
 	// Path is the name of the object, below the prefix of the location.
 	Path string `json:"path,omitempty"`
+	// Kopia says that the backup is a Kopia snapshot instead of an object.
+	Kopia *Kopia `json:"kopia,omitempty"`
+}
+
+// Kopia describes a snapshot. The repository is in the folder Path of the
+// location, or on a server if the location is of the type kopia.
+type Kopia struct {
+	// Username and Hostname are for a server.
+	Username string `json:"username,omitempty"`
+	Hostname string `json:"hostname,omitempty"`
+	// Snapshot is the ID of the snapshot to restore or delete.
+	Snapshot string `json:"snapshot,omitempty"`
+	// Job marks a new snapshot. Without Snapshot, OperationDelete deletes what a
+	// failed job with this name has left behind.
+	Job string `json:"job,omitempty"`
+	// ActionSet is another mark, for people who look for snapshots.
+	ActionSet string `json:"actionSet,omitempty"`
 }
 
 // Credentials are what a job needs to use the storage.
 type Credentials struct {
 	Storage *objectstore.Secret `json:"storage,omitempty"`
+	// KopiaPassword opens the repository, or is for the user of a server.
+	KopiaPassword string `json:"kopiaPassword,omitempty"`
+	// KopiaCert is the certificate of a server.
+	KopiaCert string `json:"kopiaCert,omitempty"`
 	// Expires is when Storage stops working. The controller replaces the file
 	// before that.
 	Expires *time.Time `json:"expires,omitempty"`

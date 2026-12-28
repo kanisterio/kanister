@@ -94,6 +94,10 @@ func (s *StreamSuite) SetUpSuite(c *check.C) {
 	c.Assert(err, check.IsNil)
 	secret, err := s.cli.CoreV1().Secrets(s.controller).Create(ctx, testutil.NewTestProfileSecret(), metav1.CreateOptions{})
 	c.Assert(err, check.IsNil)
+	_, err = s.cli.CoreV1().Secrets(s.controller).Create(ctx, &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: "orders-kopia"}, StringData: map[string]string{"password": "secret-output-1", "wrong": "secret-output-2"},
+	}, metav1.CreateOptions{})
+	c.Assert(err, check.IsNil)
 	profile := testutil.NewTestProfile(s.controller, secret.GetName())
 	profile.Name = "storage"
 	profile.Location.Bucket = testutil.TestS3BucketName
@@ -161,12 +165,13 @@ func (s *StreamSuite) launch(c *check.C, function, arguments string, change func
 	ctx := context.Background()
 	args := map[string]any{}
 	c.Assert(yaml.Unmarshal([]byte(arguments), &args), check.IsNil)
+	run := &crv1alpha1.BlueprintAction{Phases: []crv1alpha1.BlueprintPhase{{Func: function, Name: "stream", Args: args}}}
+	if function != "StreamDelete" {
+		run.OutputArtifacts = map[string]crv1alpha1.Artifact{"out": {KeyValue: map[string]string{"size": "{{ .Phases.stream.Output.size }}"}}}
+	}
 	bp, err := s.crCli.Blueprints(s.controller).Create(ctx, &crv1alpha1.Blueprint{
 		ObjectMeta: metav1.ObjectMeta{GenerateName: "stream-"},
-		Actions: map[string]*crv1alpha1.BlueprintAction{"run": {
-			OutputArtifacts: map[string]crv1alpha1.Artifact{"out": {KeyValue: map[string]string{"size": "{{ .Phases.stream.Output.size }}"}}},
-			Phases:          []crv1alpha1.BlueprintPhase{{Func: function, Name: "stream", Args: args}},
-		}},
+		Actions:    map[string]*crv1alpha1.BlueprintAction{"run": run},
 	}, metav1.CreateOptions{})
 	c.Assert(err, check.IsNil)
 	action := crv1alpha1.ActionSpec{
@@ -326,6 +331,52 @@ func (s *StreamSuite) TestSocketMode(c *check.C) {
 		c.Assert(s.stored(c, "socket/good"), check.Equals, true)
 		c.Assert(s.stored(c, "socket/bad"), check.Equals, false)
 	}
+}
+
+// kopiaArgs are the arguments for a repository. The key is the one of the password.
+func kopiaArgs(repository, key, snapshot string) string {
+	args := fmt.Sprintf("format: kopia\nkopia:\n  repositoryPath: %s\n  passwordSecret: {name: orders-kopia, key: %s}\n", repository, key)
+	if snapshot != "" {
+		args += fmt.Sprintf("  snapshot: '%s'\n", snapshot)
+	}
+	return args
+}
+
+func kopiaCommand(repository, key, snapshot, script string, more ...string) string {
+	_, rest, _ := strings.Cut(command("", script, more...), "container:")
+	return kopiaArgs(repository, key, snapshot) + "container:" + rest
+}
+
+func (s *StreamSuite) TestKopia(c *check.C) {
+	const repository = "kopia/orders"
+	backup := func() string {
+		phase := s.succeeds(c, "StreamBackup", kopiaCommand(repository, "password", "", printsInputs), nil)
+		c.Assert(phase.Output["repositoryPath"], check.Equals, repository)
+		c.Assert(fmt.Sprint(phase.Output["size"]), check.Equals, fmt.Sprint(inputsAndData))
+		return fmt.Sprint(phase.Output["kopiaSnapshot"])
+	}
+	restore := func(snapshot string) string {
+		return kopiaCommand(repository, "password", snapshot, checksInputs)
+	}
+	first, second := backup(), backup()
+	c.Assert(first == second, check.Equals, false)
+	s.succeeds(c, "StreamRestore", restore(first), nil)
+	s.succeeds(c, "StreamDelete", kopiaArgs(repository, "password", first), nil)
+	s.succeeds(c, "StreamDelete", kopiaArgs(repository, "password", first), nil)
+	s.fails(c, jobpod.ReasonDownloadFailed, ".*", "StreamRestore", restore(first), nil)
+	s.succeeds(c, "StreamRestore", restore(second), nil)
+}
+
+func (s *StreamSuite) TestKopiaFailures(c *check.C) {
+	// The snapshot was saved before the script failed, and another pod deletes it.
+	// That works without access from the controller to the storage.
+	send := `/kanister/kando-pipe send -- echo hello`
+	run := s.fails(c, jobpod.ReasonCommandFailed, "the backup command exited with code 4", "StreamBackup",
+		kopiaCommand("kopia/failures", "password", "", send+"; exit 4", "stream: socket"), nil)
+	c.Assert(run.LeftBehind, check.Equals, false)
+	s.fails(c, jobpod.ReasonRepositoryUnavailable, ".*", "StreamBackup", kopiaCommand("kopia/failures", "wrong", "", "echo a"), nil)
+	snapshot := `{"id":"none","logicalSize":1,"physicalSize":1}`
+	s.fails(c, jobpod.ReasonRepositoryUnavailable, ".*", "StreamDelete", kopiaArgs("kopia/none", "password", snapshot), nil)
 }
 
 func (s *StreamSuite) TestCommandFailures(c *check.C) {

@@ -32,12 +32,13 @@ import (
 // StreamArgsSuite needs no cluster. The functions run in the StreamSuite of the
 // controller package.
 type StreamArgsSuite struct {
-	backup, restore *streamFunc
+	backup, restore, remove *streamFunc
 }
 
 var _ = check.Suite(&StreamArgsSuite{
 	backup:  &streamFunc{name: StreamBackupFuncName, operation: kandojob.OperationBackup, stream: jobpod.StreamStdout},
 	restore: &streamFunc{name: StreamRestoreFuncName, operation: kandojob.OperationRestore, stream: jobpod.StreamStdin},
+	remove:  &streamFunc{name: StreamDeleteFuncName, operation: kandojob.OperationDelete},
 })
 
 func streamArgs(c *check.C, text string) map[string]any {
@@ -73,13 +74,75 @@ func (s *StreamArgsSuite) TestValidate(c *check.C) {
 	}
 }
 
+func (s *StreamArgsSuite) TestValidateKopia(c *check.C) {
+	const (
+		container = "container: {image: a, command: [b]}\n"
+		repo      = "format: kopia\nkopia: {repositoryPath: a, passwordSecret: {name: b, key: c}"
+		snap      = ", snapshot: '{{ .ArtifactsIn.x.KopiaSnapshot }}'}\n"
+	)
+	for _, tc := range []struct {
+		f    *streamFunc
+		text string
+		want string
+	}{
+		{s.backup, container + repo + "}", ""},
+		{s.backup, container + repo + snap, ".*isn't an argument of a backup.*"},
+		{s.backup, container + "format: kopia\npath: a", ""},
+		{s.backup, container + "format: kopia", ".*needs the argument kopia.*"},
+		{s.backup, container + "format: tar\npath: a", ".*format isn't supported.*"},
+		{s.backup, container + "format: object\npath: a", ""},
+		{s.backup, container + "path: a\nkopia: {}", ".*needs format: kopia.*"},
+		{s.backup, container + "format: kopia\nkopia: {password: a}", ".*password.*"},
+		{s.restore, container + repo + snap, ""},
+		{s.restore, container + repo + "}", ".*kopia.snapshot is required.*"},
+		{s.restore, container + "format: kopia\npath: a", ".*needs the argument kopia.*"},
+		{s.remove, repo + snap, ""},
+		{s.remove, repo + snap + "timeout: 5m", ""},
+		{s.remove, repo + "}", ".*kopia.snapshot is required.*"},
+		{s.remove, repo + snap + container, ".*container.*"},
+		{s.remove, "format: object\nkopia: {}", ".*format isn't supported.*"},
+		{s.remove, "format: kopia", ".*kopia.*"},
+	} {
+		err := tc.f.Validate(streamArgs(c, tc.text))
+		if tc.want == "" {
+			c.Assert(err, check.IsNil, check.Commentf(tc.text))
+		} else {
+			c.Assert(err, check.ErrorMatches, "(?s)"+tc.want, check.Commentf(tc.text))
+		}
+	}
+	c.Assert(s.remove.ValidateRawArgs(nil), check.IsNil)
+}
+
+func (s *StreamArgsSuite) TestOutput(c *check.C) {
+	result := &kandojob.Result{Path: "p", Size: 3, Snapshot: "id"}
+	object, kopia := jobpod.Request{}, jobpod.Request{Spec: jobpod.Spec{Kopia: map[string]any{}}}
+	for _, tc := range []struct {
+		f    *streamFunc
+		req  jobpod.Request
+		want map[string]any
+	}{
+		{s.backup, object, map[string]any{"size": int64(3), "path": "p"}},
+		{s.backup, kopia, map[string]any{"size": int64(3), "repositoryPath": "p", "kopiaSnapshot": `{"id":"id","logicalSize":3,"physicalSize":0}`}},
+		{s.restore, kopia, map[string]any{"size": int64(3)}},
+		{s.remove, kopia, map[string]any{}},
+	} {
+		tc.want[FunctionOutputVersion] = kanister.DefaultVersion
+		out, err := tc.f.output(tc.req, result)
+		c.Assert(err, check.IsNil)
+		c.Assert(out, check.DeepEquals, tc.want)
+	}
+	_, err := s.backup.output(kopia, &kandojob.Result{})
+	c.Assert(err, check.NotNil)
+}
+
 func (s *StreamArgsSuite) TestExecRejectsWrongArguments(c *check.C) {
 	const good = "path: a\ncontainer: {image: a}\n"
 	for text, want := range map[string]string{
-		"container: {image: a}":    ".*path.*",
-		good + "timeout: x":        ".*timeout.*",
-		good + "podLabels: 1":      ".*podLabels.*",
-		good + "podAnnotations: 1": ".*podAnnotations.*",
+		"container: {image: a}":            ".*path.*",
+		"container: {image: a}\npath: [1]": ".*path.*",
+		good + "timeout: x":                ".*timeout.*",
+		good + "podLabels: 1":              ".*podLabels.*",
+		good + "podAnnotations: 1":         ".*podAnnotations.*",
 	} {
 		_, err := s.backup.Exec(context.Background(), param.TemplateParams{}, streamArgs(c, text))
 		c.Assert(err, check.ErrorMatches, "(?s)"+want)

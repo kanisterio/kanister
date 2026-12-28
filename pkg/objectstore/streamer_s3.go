@@ -71,6 +71,48 @@ type s3Streamer struct {
 	sizeOf func(number int) int
 }
 
+// ErrObjectExists is returned by CreateS3Object.
+var ErrObjectExists = errors.New("object already exists")
+
+// CreateS3Object stores a small object, but never replaces another one. Stores
+// that can't check that when they write are only asked beforehand.
+func CreateS3Object(ctx context.Context, config ProviderConfig, bucket string, secret SecretFunc, name string, data []byte) error {
+	streamer, err := NewStreamer(ctx, config, bucket, secret)
+	if err != nil {
+		return err
+	}
+	s, ok := streamer.(*s3Streamer)
+	if !ok {
+		return errkit.New(fmt.Sprintf("%s isn't a store of the type %s", config.Type, ProviderTypeS3))
+	}
+	version, err := s.Version(ctx, name)
+	if err != nil {
+		return err
+	}
+	if version != "" {
+		return ErrObjectExists
+	}
+	in := &s3.PutObjectInput{
+		Bucket:        aws.String(bucket),
+		Key:           aws.String(cloudName(name)),
+		Body:          bytes.NewReader(data),
+		ContentLength: aws.Int64(int64(len(data))),
+		IfNoneMatch:   aws.String("*"),
+	}
+	_, err = s.client.PutObject(ctx, in)
+	var apiErr smithy.APIError
+	if errors.As(err, &apiErr) {
+		switch apiErr.ErrorCode() {
+		case "PreconditionFailed", "ConditionalRequestConflict":
+			return ErrObjectExists
+		case "NotImplemented", "InvalidArgument":
+			in.IfNoneMatch, in.Body = nil, bytes.NewReader(data)
+			_, err = s.client.PutObject(ctx, in)
+		}
+	}
+	return errkit.Wrap(err, "Failed to create the object", "bucket", bucket, "name", name)
+}
+
 func newS3Streamer(ctx context.Context, config ProviderConfig, bucket string, current *Secret, secret SecretFunc) (Streamer, error) {
 	if current.Type != SecretTypeAwsAccessKey {
 		return nil, errkit.New(fmt.Sprintf("invalid secret type %s", current.Type))

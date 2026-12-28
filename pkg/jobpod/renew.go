@@ -63,7 +63,7 @@ func (r *run) renewCredentials(ctx context.Context, pod *corev1.Pod) {
 }
 
 func (r *run) renewOnce(ctx context.Context, pod *corev1.Pod) error {
-	credentials, err := jobCredentials(ctx, *r.Params.Profile, r.Operation)
+	credentials, err := r.jobCredentials(ctx)
 	if err != nil {
 		return err
 	}
