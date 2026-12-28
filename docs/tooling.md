@@ -399,6 +399,9 @@ kando location delete \--profile \'{{ toJson .Profile }}\' \--path
 kando output version
 ```
 
+This puts the credentials of the Profile into the command of a pod.
+[Job pods](job-pods) avoid that.
+
 ## Install the tools
 
 Installation of the tools requires [Go](https://golang.org/doc/install)

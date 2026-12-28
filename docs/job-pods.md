@@ -198,6 +198,9 @@ actions:
               configMapKeyRef: {name: orders-db-backup, key: host}
 ```
 
+[Blueprints with job pods](job-pods-examples) has complete examples for PostgreSQL,
+MySQL and MongoDB, and shows how to change an existing Blueprint.
+
 ### How a command sends its data
 
 - With `stream: stdout`, which is the default, the command writes the backup to
@@ -348,7 +351,7 @@ You need a storage driver that supports snapshots, and a `VolumeSnapshotClass` w
 --set jobPods.fileBackups=true
 ```
 
-::: tip WARNING
+::: warning
 
 Snapshot contents and persistent volumes don't belong to a namespace. With a
 backup namespace, this setting gives the controller access to them in the whole
