@@ -25,10 +25,7 @@ then
 	exit 1
 fi
 
-## Set default changelog file
-CHANGELOG_FILE=${CHANGELOG_FILE:-./CHANGELOG_CURRENT.md}
-
-## GitHub generates the release notes, and the changelog file is placed above them
+## GitHub generates the release notes. If CHANGELOG_FILE is set, it is placed above them
 RELEASE_HEADER=""
 if [ -n "${CHANGELOG_FILE:-}" ]
 then

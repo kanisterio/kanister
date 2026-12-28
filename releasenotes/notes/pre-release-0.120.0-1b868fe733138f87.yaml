@@ -1,5 +1,0 @@
----
-upgrade:
-  - Upgraded Go version to 1.27.3 https://github.com/kanisterio/kanister/pull/4281
-deprecations:
-  - Remove build support for kafka-adobe-s3 connector image https://github.com/kanisterio/kanister/pull/4115

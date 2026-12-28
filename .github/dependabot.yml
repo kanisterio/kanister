@@ -61,7 +61,6 @@ updates:
     commit-message:
       prefix: "deps(docker,pip):"
     directories:
-      - "/docker/build"
       - "/docker/postgres-kanister-tools"
       - "/docker/postgresql"
     groups:

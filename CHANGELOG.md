@@ -1,5 +1,7 @@
 # Release Notes
 
+Release notes for versions after 0.121.0 are published on the [releases page](https://github.com/kanisterio/kanister/releases).
+
 ## 0.121.0
 
 ### New Features
