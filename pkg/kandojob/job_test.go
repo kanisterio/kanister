@@ -146,6 +146,13 @@ func (s *JobSuite) TestFailedBackupsLeaveNoObject(c *check.C) {
 		job, log := s.newJob(c, OperationBackup, "dump")
 		res := serve(c, job, log, func(client *datasocket.Client) {
 			c.Check(upload(client, tc.body), check.NotNil)
+			// The client can give up before the job has seen the request.
+			for i := 0; i < 500; i++ {
+				if _, err := os.Stat(job.Marker); err == nil {
+					break
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
 		})
 		c.Check(res.Succeeded(), check.Equals, false)
 		c.Check(res.Reason, check.Equals, tc.reason)
