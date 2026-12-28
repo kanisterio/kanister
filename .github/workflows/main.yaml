@@ -89,6 +89,14 @@ jobs:
         nohup kubectl port-forward $POD_NAME 9000:9090 --namespace s3mock &
         sleep 5
       if: matrix.testSuite == 'test'
+    # The tests of job pods need a kando image of this code on the nodes.
+    - run: |
+        make kando-test-image KANDO_TEST_IMAGE="${TEST_KANDO_IMAGE}"
+        kind load docker-image "${TEST_KANDO_IMAGE}" --name chart-testing
+        echo "TEST_KANDO_IMAGE=${TEST_KANDO_IMAGE}" >> "${GITHUB_ENV}"
+      if: matrix.testSuite == 'test'
+      env:
+        TEST_KANDO_IMAGE: ghcr.io/kanisterio/kando:test
     ## We set LOCAL_S3MOCK to avoid issues with DNS in github action runniers
     - run: make ${{ matrix.testSuite }} LOCAL_S3MOCK=true
   build:

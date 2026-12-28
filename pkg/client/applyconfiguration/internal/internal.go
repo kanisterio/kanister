@@ -255,6 +255,9 @@ var schemaYAML = typed.YAMLObject(`types:
         map:
           elementType:
             namedType: com.github.kanisterio.kanister.pkg.apis.cr.v1alpha1.ObjectReference
+    - name: jobNamespace
+      type:
+        scalar: string
     - name: name
       type:
         scalar: string
@@ -429,6 +432,9 @@ var schemaYAML = typed.YAMLObject(`types:
       type:
         scalar: string
       default: ""
+    - name: if
+      type:
+        scalar: string
     - name: name
       type:
         scalar: string
@@ -581,6 +587,12 @@ var schemaYAML = typed.YAMLObject(`types:
       type:
         namedType: com.github.kanisterio.kanister.pkg.apis.cr.v1alpha1.PhaseProgress
       default: {}
+    - name: reason
+      type:
+        scalar: string
+    - name: run
+      type:
+        namedType: com.github.kanisterio.kanister.pkg.apis.cr.v1alpha1.PhaseRun
     - name: state
       type:
         scalar: string
@@ -609,6 +621,36 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: sizeUploadedB
       type:
         scalar: numeric
+- name: com.github.kanisterio.kanister.pkg.apis.cr.v1alpha1.PhaseRun
+  map:
+    fields:
+    - name: endTime
+      type:
+        namedType: Time.v1.meta.apis.pkg.apimachinery.k8s.io
+    - name: exitCode
+      type:
+        scalar: numeric
+    - name: leftBehind
+      type:
+        scalar: boolean
+    - name: namespace
+      type:
+        scalar: string
+    - name: operation
+      type:
+        scalar: string
+    - name: path
+      type:
+        scalar: string
+    - name: podName
+      type:
+        scalar: string
+    - name: reason
+      type:
+        scalar: string
+    - name: startTime
+      type:
+        namedType: Time.v1.meta.apis.pkg.apimachinery.k8s.io
 - name: com.github.kanisterio.kanister.pkg.apis.cr.v1alpha1.Profile
   map:
     fields:

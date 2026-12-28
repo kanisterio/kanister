@@ -70,6 +70,8 @@ func ForKind(kind schema.GroupVersionKind) interface{} {
 		return &crv1alpha1.PhaseApplyConfiguration{}
 	case v1alpha1.SchemeGroupVersion.WithKind("PhaseProgress"):
 		return &crv1alpha1.PhaseProgressApplyConfiguration{}
+	case v1alpha1.SchemeGroupVersion.WithKind("PhaseRun"):
+		return &crv1alpha1.PhaseRunApplyConfiguration{}
 	case v1alpha1.SchemeGroupVersion.WithKind("Profile"):
 		return &crv1alpha1.ProfileApplyConfiguration{}
 

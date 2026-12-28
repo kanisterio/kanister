@@ -45,6 +45,11 @@ const (
 	OperationRestore Operation = "restore"
 )
 
+// Operations returns all operations.
+func Operations() []Operation {
+	return []Operation{OperationBackup, OperationRestore}
+}
+
 // Config describes a job. It holds nothing secret.
 type Config struct {
 	Operation Operation           `json:"operation"`

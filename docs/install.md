@@ -48,6 +48,9 @@ to access only the resources within its own namespace. As a result, Kanister may
 able to snapshot or restore applications by default in other namespaces.
 If Blueprint needs access to resources in other namespaces, please follow the steps
 provided [here](rbac) to configure the access correctly.
+
+Functions such as `StreamBackup` run their pods in a separate namespace, which
+you have to set up. See [Job pods](job-pods).
 :::
 
 ## Configuring Kanister

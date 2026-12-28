@@ -16,8 +16,11 @@ spec:
     spec:
       serviceAccountName: {{ template "kanister-operator.serviceAccountName" . }}
 {{ include "podSecurityContext" . | indent 2 }}
-{{- if .Values.bpValidatingWebhook.enabled }}
       volumes:
+        - name: job-pods
+          configMap:
+            name: {{ template "kanister-operator.fullname" . }}-job-pods
+{{- if .Values.bpValidatingWebhook.enabled }}
         - name: webhook-certs
           secret:
             {{- if eq (.Values.bpValidatingWebhook.tls.mode) "custom" }}
@@ -30,8 +33,11 @@ spec:
       - name: {{ template "kanister-operator.fullname" . }}
         image: {{ .Values.image.repository }}:{{ .Values.image.tag }}
         imagePullPolicy: {{ .Values.image.pullPolicy }}
-{{- if .Values.bpValidatingWebhook.enabled }}
         volumeMounts:
+          - name: job-pods
+            mountPath: /etc/kanister/job-pods
+            readOnly: true
+{{- if .Values.bpValidatingWebhook.enabled }}
           - name: webhook-certs
             mountPath: /var/run/webhook/serving-cert
 {{- end }}
@@ -44,6 +50,8 @@ spec:
           value: {{ .Values.dataStore.parallelism.upload | quote }}
         - name: DATA_STORE_PARALLEL_DOWNLOAD
           value: {{ .Values.dataStore.parallelism.download | quote }}
+        - name: KANISTER_JOB_SETTINGS_FILE
+          value: /etc/kanister/job-pods/settings.yaml
         - name: KANISTER_METRICS_ENABLED
           value: {{ .Values.controller.metrics.enabled | quote }}
         {{ include "envVariableForProbes" . | indent 4 }} 

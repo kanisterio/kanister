@@ -6,18 +6,9 @@ metadata:
 {{ include "kanister-operator.helmLabels" . | indent 4 }}
   name: {{ template "kanister-operator.fullname" . }}-cluster-role
 rules:
-- apiGroups:
-  - cr.kanister.io
-  resources:
-  - "*"
-  verbs:
-  - "*"
-- apiGroups:
-  - ""
-  resources:
-  - events
-  verbs:
-  - create
+{{- if .Values.rbac.clusterWide.resources }}
+{{ include "kanister-operator.ownRules" . }}
+{{- end }}
 {{- if .Values.controller.updateCRDs }}
 - apiGroups:
   - apiextensions.k8s.io
@@ -26,6 +17,7 @@ rules:
   verbs:
   - "*"
 {{- end }}
+{{- if .Values.rbac.clusterWide.volumes }}
 - apiGroups:
   - snapshot.storage.k8s.io
   resources:
@@ -36,6 +28,7 @@ rules:
   - get
   - create
   - delete
+{{- end }}
 ---
 kind: ClusterRoleBinding
 apiVersion: rbac.authorization.k8s.io/v1
@@ -51,7 +44,44 @@ subjects:
 - kind: ServiceAccount
   name: {{ template "kanister-operator.serviceAccountName" . }}
   namespace: {{ .Release.Namespace }}
+{{- if or (not .Values.rbac.clusterWide.resources) .Values.rbac.storageSecrets }}
+---
+kind: Role
+apiVersion: rbac.authorization.k8s.io/v1
+metadata:
+  labels:
+{{ include "kanister-operator.helmLabels" . | indent 4 }}
+  name: {{ template "kanister-operator.fullname" . }}-own-namespace
+  namespace: {{ .Release.Namespace }}
+rules:
+{{- if not .Values.rbac.clusterWide.resources }}
+{{ include "kanister-operator.ownRules" . }}
 {{- end }}
+{{- with .Values.rbac.storageSecrets }}
+- apiGroups:
+  - ""
+  resources:
+  - secrets
+  resourceNames: {{ toYaml . | nindent 4 }}
+  verbs:
+  - get
+{{- end }}
+---
+kind: RoleBinding
+apiVersion: rbac.authorization.k8s.io/v1
+metadata:
+  labels:
+{{ include "kanister-operator.helmLabels" . | indent 4 }}
+  name: {{ template "kanister-operator.fullname" . }}-own-namespace
+  namespace: {{ .Release.Namespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ template "kanister-operator.fullname" . }}-own-namespace
+{{ include "kanister-operator.subjects" . }}
+{{- end }}
+{{- end }}
+{{- if .Values.rbac.clusterWide.volumes }}
 ---
 kind: ClusterRoleBinding
 apiVersion: rbac.authorization.k8s.io/v1
@@ -67,3 +97,4 @@ subjects:
 - kind: ServiceAccount
   name: {{ template "kanister-operator.serviceAccountName" . }}
   namespace: {{ .Release.Namespace }}
+{{- end }}

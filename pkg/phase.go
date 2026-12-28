@@ -131,6 +131,13 @@ func (p *Phase) setPhaseArgs(phases []crv1alpha1.BlueprintPhase, tp param.Templa
 			continue
 		}
 
+		// The webhook makes the same check, but it can be turned off.
+		if v, ok := p.f.(RawArgValidator); ok {
+			if err := v.ValidateRawArgs(ap.Args); err != nil {
+				return errkit.Wrap(err, fmt.Sprintf("Invalid args for function %s", p.f.Name()))
+			}
+		}
+
 		args, err := renderFuncArgs(ap.Func, ap.Args, tp)
 		if err != nil {
 			return err

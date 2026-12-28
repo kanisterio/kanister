@@ -15,8 +15,14 @@
 package controller
 
 import (
+	"errors"
+	"sync"
+	"time"
+
 	"github.com/prometheus/client_golang/prometheus"
 
+	"github.com/kanisterio/kanister/pkg/jobpod"
+	"github.com/kanisterio/kanister/pkg/kandojob"
 	kanistermetrics "github.com/kanisterio/kanister/pkg/metrics"
 )
 
@@ -24,6 +30,13 @@ import (
 // needs to own.
 type metrics struct {
 	actionSetResolutionCounterVec prometheus.CounterVec
+	// jobRuns counts the job pods of functions such as StreamBackup.
+	jobRuns *prometheus.CounterVec
+	// lastBackup is when the last good backup of an app ended. There is no
+	// value for an app without one, so an alert has to look for that too.
+	lastBackup      *prometheus.GaugeVec
+	lastBackupMu    sync.Mutex
+	lastBackupTimes map[string]time.Time
 }
 
 const (
@@ -95,5 +108,33 @@ func newMetrics(reg prometheus.Registerer) *metrics {
 		Help: "Total number of action set resolutions",
 	}
 	actionSetResolutionCounterVec := kanistermetrics.InitCounterVec(reg, actionSetCounterOpts, getActionSetCounterVecLabels())
-	return &metrics{actionSetResolutionCounterVec: *actionSetResolutionCounterVec}
+	m := &metrics{
+		actionSetResolutionCounterVec: *actionSetResolutionCounterVec,
+		jobRuns: register(reg, prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "kanister_job_runs_total",
+			Help: "Total number of job pods that ended, by operation, result and reason",
+		}, []string{"operation", "result", "reason"})),
+		lastBackup: register(reg, prometheus.NewGaugeVec(prometheus.GaugeOpts{
+			Name: "kanister_last_good_backup_timestamp_seconds",
+			Help: "Time of the last good backup that a job pod made of the apps in a namespace",
+		}, []string{"app_namespace"})),
+		lastBackupTimes: map[string]time.Time{},
+	}
+	// Prometheus can only see an increase if the counter was there before.
+	for _, op := range kandojob.Operations() {
+		m.jobRuns.WithLabelValues(string(op), ActionSetCounterVecLabelResSuccess, "")
+		for _, reason := range jobpod.Reasons() {
+			m.jobRuns.WithLabelValues(string(op), ActionSetCounterVecLabelResFailure, string(reason))
+		}
+	}
+	return m
+}
+
+// register returns the metric that is already registered, if there is one.
+func register[C prometheus.Collector](reg prometheus.Registerer, c C) C {
+	var already prometheus.AlreadyRegisteredError
+	if err := reg.Register(c); errors.As(err, &already) {
+		return already.ExistingCollector.(C)
+	}
+	return c
 }

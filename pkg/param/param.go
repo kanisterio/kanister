@@ -62,6 +62,20 @@ type TemplateParams struct {
 	PodOverride      crv1alpha1.JSONMap
 	PodAnnotations   map[string]string
 	PodLabels        map[string]string
+	// JobNamespace is the jobNamespace of the action.
+	JobNamespace string
+	// Target is the object of the action.
+	Target crv1alpha1.ObjectReference
+	// ActionSet identifies what is being executed. It is only set by the controller.
+	ActionSet *ActionSetParams
+}
+
+// ActionSetParams identify an action of an ActionSet.
+type ActionSetParams struct {
+	Name      string
+	Namespace string
+	UID       string
+	Action    string
 }
 
 // DeploymentConfigParams are params for deploymentconfig, will be used if working on open shift cluster
@@ -185,6 +199,8 @@ func New(ctx context.Context, cli kubernetes.Interface, dynCli dynamic.Interface
 		PodOverride:    as.PodOverride,
 		PodAnnotations: as.PodAnnotations,
 		PodLabels:      as.PodLabels,
+		JobNamespace:   as.JobNamespace,
+		Target:         as.Object,
 		DeferPhase:     &Phase{},
 		Phases:         make(map[string]*Phase),
 	}

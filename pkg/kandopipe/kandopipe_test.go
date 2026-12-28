@@ -73,7 +73,7 @@ func (b *syncBuffer) Write(p []byte) (int, error) {
 func newRun(c *check.C, configure func(r *run, s *datasocket.Service)) *run {
 	dir := c.MkDir()
 	r := &run{stderr: &syncBuffer{}, stdout: &syncBuffer{}, sent: make(chan error, 1)}
-	r.pipe = &Pipe{Socket: filepath.Join(dir, "data.sock"), Stdout: r.stdout, Stderr: r.stderr, StopGrace: 200 * time.Millisecond}
+	r.pipe = &Pipe{Socket: filepath.Join(dir, "data.sock"), Stdout: r.stdout, Stderr: r.stderr, StopGrace: 200 * time.Millisecond, TerminationLog: filepath.Join(dir, "termination-log")}
 	s := &datasocket.Service{
 		Socket: r.pipe.Socket,
 		Marker: filepath.Join(dir, "started"),
@@ -195,6 +195,16 @@ func (s *PipeSuite) TestSendStopsTheCommandIfTheUploadFails(c *check.C) {
 	}
 	_, err := os.Stat(marker)
 	c.Assert(err, check.IsNil)
+}
+
+func (s *PipeSuite) TestSendReportsThatNothingWasPrinted(c *check.C) {
+	for script, want := range map[string]string{"true": NothingPrinted, "exit 1": ""} {
+		r := newRun(c, nil)
+		c.Assert(r.main("send", sh(script)...), check.Equals, 1)
+		r.stop()
+		message, _ := os.ReadFile(r.pipe.TerminationLog)
+		c.Assert(string(message), check.Equals, want)
+	}
 }
 
 func (s *PipeSuite) TestSendWithoutAService(c *check.C) {

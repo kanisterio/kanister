@@ -1,0 +1,107 @@
+{{- $name := include "kanister-operator.fullname" . }}
+{{- $jobs := .Values.jobPods }}
+{{- if eq $jobs.namespace .Release.Namespace }}
+{{- fail "jobPods.namespace can't be the namespace of Kanister, because the images of users would run beside all storage credentials" }}
+{{- end }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}-job-pods
+  namespace: {{ .Release.Namespace }}
+  labels:
+{{ include "kanister-operator.helmLabels" . | indent 4 }}
+data:
+  settings.yaml: |
+{{ omit $jobs "createNamespace" "onlyController" | toYaml | indent 4 }}
+{{- if .Values.rbac.create }}
+---
+# An admin can bind this role in the namespace of an app to let its jobs run there.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $name }}-job-pods
+  labels:
+{{ include "kanister-operator.helmLabels" . | indent 4 }}
+rules:
+- apiGroups: [""]
+  resources: ["pods"]
+  verbs: ["create", "get", "list", "delete"]
+- apiGroups: [""]
+  resources: ["pods/log"]
+  verbs: ["get"]
+- apiGroups: [""]
+  resources: ["secrets"]
+  verbs: ["create", "update", "delete"]
+- apiGroups: [""]
+  resources: ["configmaps"]
+  verbs: ["create", "delete"]
+{{- end }}
+{{- if $jobs.namespace }}
+{{- if $jobs.createNamespace }}
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ $jobs.namespace }}
+  labels:
+{{ include "kanister-operator.helmLabels" . | indent 4 }}
+    pod-security.kubernetes.io/enforce: restricted
+{{- end }}
+{{- if .Values.rbac.create }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $name }}-job-pods
+  namespace: {{ $jobs.namespace }}
+  labels:
+{{ include "kanister-operator.helmLabels" . | indent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ $name }}-job-pods
+{{ include "kanister-operator.subjects" . }}
+{{- end }}
+{{- if $jobs.onlyController }}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ $name }}-job-pods
+  labels:
+{{ include "kanister-operator.helmLabels" . | indent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+    - apiGroups: [""]
+      apiVersions: ["v1"]
+      operations: ["CREATE"]
+      resources: ["pods"]
+    - apiGroups: [""]
+      apiVersions: ["v1"]
+      operations: ["UPDATE"]
+      resources: ["pods/ephemeralcontainers"]
+    - apiGroups: [""]
+      apiVersions: ["v1"]
+      operations: ["CONNECT"]
+      resources: ["pods/exec", "pods/attach"]
+  validations:
+  - expression: request.userInfo.username == "system:serviceaccount:{{ .Release.Namespace }}:{{ include "kanister-operator.serviceAccountName" . | trim }}"
+    message: Only the Kanister controller can create pods in this namespace, or run commands in them.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ $name }}-job-pods
+  labels:
+{{ include "kanister-operator.helmLabels" . | indent 4 }}
+spec:
+  policyName: {{ $name }}-job-pods
+  validationActions: [Deny]
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: {{ $jobs.namespace }}
+{{- end }}
+{{- end }}

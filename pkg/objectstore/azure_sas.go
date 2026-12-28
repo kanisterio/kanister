@@ -13,7 +13,7 @@ import (
 )
 
 const (
-	// azureSASValidity is the lifetime of a minted user-delegation SAS token.
+	// AzureSASValidity is the lifetime of a minted user-delegation SAS token.
 	//
 	// The token is minted per operation and injected into a single worker pod
 	// (there is no cross-pod cache — see MintAzureUserDelegationSAS), so its
@@ -29,7 +29,7 @@ const (
 	// rounding up gives 48h, which covers ~8 TiB @50 MB/s (~4 TiB even @25 MB/s)
 	// and stays well under the 7-day user-delegation-key ceiling. Raise it (to
 	// <7d) if a larger single-object export must be supported.
-	azureSASValidity = 48 * time.Hour
+	AzureSASValidity = 48 * time.Hour
 )
 
 // AzureSASPermissions is the least-privilege permission set granted to a minted
@@ -123,7 +123,7 @@ func mintAzureUserDelegationSAS(ctx context.Context, account, containerName, per
 	}
 
 	now := time.Now().UTC().Add(-10 * time.Second)
-	expiry := now.Add(azureSASValidity)
+	expiry := now.Add(AzureSASValidity)
 	info := service.KeyInfo{
 		Start:  to.Ptr(now.Format(sas.TimeFormat)),
 		Expiry: to.Ptr(expiry.Format(sas.TimeFormat)),

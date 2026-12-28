@@ -35,6 +35,12 @@ import (
 const (
 	// Name is the file name of the program.
 	Name = "kando-pipe"
+	// NothingPrinted is in the termination message of the container if the
+	// command of a backup succeeded without any output.
+	NothingPrinted = "kando-pipe: the command printed nothing"
+
+	// defaultTerminationLog is where Kubernetes puts that file.
+	defaultTerminationLog = "/dev/termination-log"
 
 	usage = `Usage:
   kando-pipe send -- COMMAND [ARG...]     Back up what COMMAND prints
@@ -63,16 +69,19 @@ type Pipe struct {
 	Stdout, Stderr io.Writer
 	// StopGrace is how long a command may take to stop before it is killed.
 	StopGrace time.Duration
+	// TerminationLog is a file that Kubernetes copies to the status of the pod.
+	TerminationLog string
 }
 
 // New returns a Pipe for the current process.
 func New() *Pipe {
 	return &Pipe{
-		Socket:    os.Getenv(datasocket.EnvSocket),
-		Stdin:     os.Stdin,
-		Stdout:    os.Stdout,
-		Stderr:    os.Stderr,
-		StopGrace: defaultStopGrace,
+		Socket:         os.Getenv(datasocket.EnvSocket),
+		Stdin:          os.Stdin,
+		Stdout:         os.Stdout,
+		Stderr:         os.Stderr,
+		StopGrace:      defaultStopGrace,
+		TerminationLog: defaultTerminationLog,
 	}
 }
 
@@ -171,6 +180,8 @@ func (p *Pipe) Send(args []string) int {
 		if code := cmd.wait(); code != 0 {
 			return code
 		}
+		// The exit code alone can't tell this from a command that failed.
+		_ = os.WriteFile(p.TerminationLog, []byte(NothingPrinted), 0o600)
 		return p.fail(errors.New("the command printed nothing, so there is no backup"))
 	}
 	src.first = first

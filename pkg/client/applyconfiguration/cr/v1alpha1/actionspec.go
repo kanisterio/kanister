@@ -57,6 +57,11 @@ type ActionSpecApplyConfiguration struct {
 	// PodAnnotations will be used to configure the annotations of the pods that created
 	// by Kanister functions run by this ActionSet
 	PodAnnotations map[string]string `json:"podAnnotations,omitempty"`
+	// JobNamespace is where the job pods of functions such as StreamBackup run.
+	// It is either the backup namespace that an admin has set up, which is the
+	// default, or the namespace of Object. Functions that take a namespace as an
+	// argument ignore it.
+	JobNamespace *string `json:"jobNamespace,omitempty"`
 }
 
 // ActionSpecApplyConfiguration constructs a declarative configuration of the ActionSpec type for use with
@@ -194,5 +199,13 @@ func (b *ActionSpecApplyConfiguration) WithPodAnnotations(entries map[string]str
 	for k, v := range entries {
 		b.PodAnnotations[k] = v
 	}
+	return b
+}
+
+// WithJobNamespace sets the JobNamespace field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the JobNamespace field is set to the value of the last call.
+func (b *ActionSpecApplyConfiguration) WithJobNamespace(value string) *ActionSpecApplyConfiguration {
+	b.JobNamespace = &value
 	return b
 }

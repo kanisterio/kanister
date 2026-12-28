@@ -19,6 +19,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strconv"
 
 	"cloud.google.com/go/storage"
 	"github.com/kanisterio/errkit"
@@ -92,4 +93,15 @@ func (s *gcsStreamer) Remove(ctx context.Context, name string) error {
 		return nil
 	}
 	return errkit.Wrap(err, "Failed to delete the object", "bucket", s.name, "name", name)
+}
+
+func (s *gcsStreamer) Version(ctx context.Context, name string) (string, error) {
+	attrs, err := s.bucket.Object(cloudName(name)).Attrs(ctx)
+	if errors.Is(err, storage.ErrObjectNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", errkit.Wrap(err, "Failed to look up the object", "bucket", s.name, "name", name)
+	}
+	return strconv.FormatInt(attrs.Generation, 10), nil
 }

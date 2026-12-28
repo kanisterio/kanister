@@ -21,10 +21,14 @@ package v1alpha1
 // BlueprintPhaseApplyConfiguration represents a declarative configuration of the BlueprintPhase type for use
 // with apply.
 //
-// BlueprintPhase is a an individual unit of execution.
+// BlueprintPhase is an individual unit of execution.
 type BlueprintPhaseApplyConfiguration struct {
 	// Func is the name of a registered Kanister function.
 	Func *string `json:"func,omitempty"`
+	// If contains conditional expression in go template format. The phase function will be executed only if
+	// the expression evaluates to `true`. To maintain backwards compatibility, the function will be executed
+	// if this field is absent in the phase.
+	If *string `json:"if,omitempty"`
 	// Name contains name of the phase.
 	Name *string `json:"name,omitempty"`
 	// ObjectRefs represents a map of references to the Kubernetes objects that
@@ -45,6 +49,14 @@ func BlueprintPhase() *BlueprintPhaseApplyConfiguration {
 // If called multiple times, the Func field is set to the value of the last call.
 func (b *BlueprintPhaseApplyConfiguration) WithFunc(value string) *BlueprintPhaseApplyConfiguration {
 	b.Func = &value
+	return b
+}
+
+// WithIf sets the If field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the If field is set to the value of the last call.
+func (b *BlueprintPhaseApplyConfiguration) WithIf(value string) *BlueprintPhaseApplyConfiguration {
+	b.If = &value
 	return b
 }
 

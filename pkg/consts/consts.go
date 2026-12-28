@@ -50,6 +50,8 @@ const (
 const (
 	LatestKanisterToolsImage = "ghcr.io/kanisterio/kanister-tools:v9.99.9-dev"
 	KanisterToolsImage       = "ghcr.io/kanisterio/kanister-tools:0.121.0"
+	// KandoImage is the small image that job pods use next to the user's image.
+	KandoImage = "ghcr.io/kanisterio/kando:0.121.0"
 )
 
 // KanisterToolsImageEnvName is used to set up a custom kanister-tools image

@@ -213,6 +213,29 @@ func (s *StreamerSuite) TestS3RemoveDeletesOnlyOneObject(c *check.C) {
 }
 
 // cutOff answers a GET with the right headers but only part of the content.
+func (s *StreamerSuite) TestS3Version(c *check.C) {
+	ctx := context.Background()
+	srv := fakes3.New(streamBucket)
+	defer srv.Close()
+	st := newTestS3Streamer(c, srv)
+	none, err := st.Version(ctx, "dump")
+	c.Assert(err, check.IsNil)
+	c.Assert(none, check.Equals, "")
+	srv.Put(streamBucket, "dump", []byte("a"))
+	first, err := st.Version(ctx, "dump")
+	c.Assert(err, check.IsNil)
+	srv.Put(streamBucket, "dump", []byte("b"))
+	second, err := st.Version(ctx, "dump")
+	c.Assert(err, check.IsNil)
+	c.Assert(first == second, check.Equals, false)
+	srv.Intercept = func(w http.ResponseWriter, _ *http.Request) bool {
+		w.WriteHeader(http.StatusForbidden)
+		return true
+	}
+	_, err = st.Version(ctx, "dump")
+	c.Assert(err, check.NotNil)
+}
+
 func cutOff(w http.ResponseWriter, r *http.Request, data string, n int) {
 	from := 0
 	if rng := r.Header.Get("Range"); rng != "" {
@@ -377,6 +400,7 @@ type fakeAzure struct {
 	blobs  map[string]string
 	blocks map[string]string
 	fail   bool
+	noETag bool
 }
 
 func (f *fakeAzure) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -415,6 +439,9 @@ func (f *fakeAzure) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusAccepted)
 			return
 		}
+		if !f.noETag {
+			w.Header().Set("ETag", strconv.Itoa(len(data)))
+		}
 		_, _ = io.WriteString(w, data)
 	}
 }
@@ -439,7 +466,17 @@ func (s *StreamerSuite) TestAzure(c *check.C) {
 			c.Assert(n, check.Equals, int64(size))
 			c.Assert(readObject(c, st, "a b/dump"), check.Equals, want)
 		}
+		version, err := st.Version(ctx, "a b/dump")
+		c.Assert(err, check.IsNil)
+		c.Assert(version, check.Equals, "300")
+		f.noETag = true
+		_, err = st.Version(ctx, "a b/dump")
+		c.Assert(err, check.NotNil)
+		f.noETag = false
 		c.Assert(st.Remove(ctx, "a b/dump"), check.IsNil)
+		version, err = st.Version(ctx, "a b/dump")
+		c.Assert(err, check.IsNil)
+		c.Assert(version, check.Equals, "")
 		c.Assert(st.Remove(ctx, "a b/dump"), check.IsNil)
 		_, err = st.Open(ctx, "a b/dump")
 		c.Assert(errors.Is(err, ErrObjectNotFound), check.Equals, true)
@@ -453,6 +490,8 @@ func (s *StreamerSuite) TestAzure(c *check.C) {
 		c.Assert(err, check.NotNil)
 		c.Assert(st.Remove(ctx, "dump"), check.NotNil)
 		_, err = st.Open(ctx, "dump")
+		c.Assert(err, check.NotNil)
+		_, err = st.Version(ctx, "dump")
 		c.Assert(err, check.NotNil)
 	}
 }
@@ -473,7 +512,7 @@ func (f *fakeGCS) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer f.mu.Unlock()
 	reply := func(name string) {
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]string{"name": name, "bucket": streamBucket, "size": strconv.Itoa(len(f.objects[name]))})
+		_ = json.NewEncoder(w).Encode(map[string]string{"name": name, "bucket": streamBucket, "size": strconv.Itoa(len(f.objects[name])), "generation": "7"})
 	}
 	name := r.URL.Path[strings.LastIndex(r.URL.Path, "/")+1:]
 	q := r.URL.Query()
@@ -502,6 +541,8 @@ func (f *fakeGCS) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodDelete:
 		delete(f.objects, name)
 		w.WriteHeader(http.StatusNoContent)
+	case strings.HasPrefix(r.URL.Path, "/storage/"):
+		reply(name)
 	default:
 		_, _ = w.Write(f.objects[name])
 	}
@@ -522,7 +563,13 @@ func (s *StreamerSuite) TestGCS(c *check.C) {
 		c.Assert(n, check.Equals, int64(size))
 		c.Assert(readObject(c, st, "dump") == want, check.Equals, true)
 	}
+	version, err := st.Version(ctx, "dump")
+	c.Assert(err, check.IsNil)
+	c.Assert(version, check.Equals, "7")
 	c.Assert(st.Remove(ctx, "dump"), check.IsNil)
+	version, err = st.Version(ctx, "dump")
+	c.Assert(err, check.IsNil)
+	c.Assert(version, check.Equals, "")
 	c.Assert(st.Remove(ctx, "dump"), check.IsNil)
 	_, err = st.Open(ctx, "dump")
 	c.Assert(errors.Is(err, ErrObjectNotFound), check.Equals, true)
@@ -539,5 +586,7 @@ func (s *StreamerSuite) TestGCS(c *check.C) {
 	c.Assert(err, check.NotNil)
 	c.Assert(st.Remove(ctx, "dump"), check.NotNil)
 	_, err = st.Open(ctx, "dump")
+	c.Assert(err, check.NotNil)
+	_, err = st.Version(ctx, "dump")
 	c.Assert(err, check.NotNil)
 }

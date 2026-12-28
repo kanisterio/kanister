@@ -123,6 +123,20 @@ func (s *s3Streamer) Remove(ctx context.Context, name string) error {
 	return errkit.Wrap(err, "Failed to delete the object", "bucket", s.bucket, "name", name)
 }
 
+func (s *s3Streamer) Version(ctx context.Context, name string) (string, error) {
+	out, err := s.client.HeadObject(ctx, &s3.HeadObjectInput{
+		Bucket: aws.String(s.bucket),
+		Key:    aws.String(cloudName(name)),
+	})
+	if errors.Is(s3Error(err), ErrObjectNotFound) {
+		return "", nil
+	}
+	if err != nil {
+		return "", errkit.Wrap(err, "Failed to look up the object", "bucket", s.bucket, "name", name)
+	}
+	return fmt.Sprintf("%s %d", aws.ToString(out.ETag), aws.ToTime(out.LastModified).UnixNano()), nil
+}
+
 // s3Error replaces the errors for a missing object with ErrObjectNotFound.
 func s3Error(err error) error {
 	var apiErr smithy.APIError

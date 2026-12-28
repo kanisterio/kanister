@@ -75,6 +75,9 @@ type Streamer interface {
 	// Remove deletes exactly one object, never others whose names start with
 	// the same characters. Deleting an object that doesn't exist isn't an error.
 	Remove(ctx context.Context, name string) error
+	// Version returns a value that changes when an object is replaced. It is
+	// empty if there is no such object.
+	Version(ctx context.Context, name string) (string, error)
 }
 
 // NewStreamer returns a Streamer for a bucket.

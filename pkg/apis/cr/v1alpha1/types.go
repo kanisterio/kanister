@@ -117,6 +117,11 @@ type ActionSpec struct {
 	// PodAnnotations will be used to configure the annotations of the pods that created
 	// by Kanister functions run by this ActionSet
 	PodAnnotations map[string]string `json:"podAnnotations"`
+	// JobNamespace is where the job pods of functions such as StreamBackup run.
+	// It is either the backup namespace that an admin has set up, which is the
+	// default, or the namespace of Object. Functions that take a namespace as an
+	// argument ignore it.
+	JobNamespace string `json:"jobNamespace,omitempty"`
 }
 
 // ActionSetStatus is the status for the actionset. This should only be updated by the controller.
@@ -212,6 +217,31 @@ type Phase struct {
 	Progress PhaseProgress `json:"progress,omitempty"`
 	// Reason shows why a phase skipped. It doesn't have significance in other phase states yet.
 	Reason string `json:"reason,omitempty"`
+	// Run describes the job pod of the phase. Only functions such as StreamBackup set it.
+	Run *PhaseRun `json:"run,omitempty"`
+}
+
+// PhaseRun describes the job pod of a phase and why it failed.
+type PhaseRun struct {
+	// Operation is what the job does, for example `backup` or `restore`.
+	Operation string `json:"operation,omitempty"`
+	// PodName is the name of the job pod.
+	PodName string `json:"podName,omitempty"`
+	// Namespace is where the job pod runs.
+	Namespace string `json:"namespace,omitempty"`
+	// Path is where the backup is stored, below the prefix of the Profile.
+	Path string `json:"path,omitempty"`
+	// StartTime is when the run started.
+	StartTime *metav1.Time `json:"startTime,omitempty"`
+	// EndTime is when the run ended.
+	EndTime *metav1.Time `json:"endTime,omitempty"`
+	// Reason is a fixed code that says why the run failed. It is empty for a run
+	// that succeeded or hasn't ended.
+	Reason string `json:"reason,omitempty"`
+	// ExitCode is the exit code of the container with the user's command.
+	ExitCode *int32 `json:"exitCode,omitempty"`
+	// LeftBehind is true if data at Path has to be removed.
+	LeftBehind bool `json:"leftBehind,omitempty"`
 }
 
 // PhaseProgress represents the execution state of the phase.

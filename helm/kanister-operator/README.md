@@ -48,6 +48,13 @@ The following table lists the configurable parameters of the nginx-ingress chart
 Parameter | Description | Default
 --- | --- | ---
 `rbac.create` | all required roles and SA will be created | `true`
+`rbac.clusterWide.resources` | access to Kanister resources in all namespaces, and to create events | `true`
+`rbac.clusterWide.volumes` | access to volume snapshots and persistent volumes | `true`
+`rbac.storageSecrets` | Secrets in the namespace of the controller that it can read | `[]`
+`jobPods.namespace` | namespace for the pods of functions such as StreamBackup | `""`
+`jobPods.createNamespace` | create that namespace with the restricted Pod Security level | `false`
+`jobPods.onlyController` | allow only the controller to create pods in that namespace | `true`
+`jobPods.*` | other settings of these pods, see `values.yaml` | 
 `serviceAccount.create`| specify if SA will be created | `true`
 `serviceAccount.name`| provided service account name will be used | `None`
 `image.repository` | controller container image repository | `kanisterio/controller`

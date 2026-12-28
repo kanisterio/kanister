@@ -24,6 +24,7 @@ export default defineConfig({
       { text: "Overview", link: "/overview" },
       { text: "Installation", link: "/install" },
       { text: "RBAC Configuration", link: "/rbac" },
+      { text: "Job Pods", link: "/job-pods" },
       { text: "Tutorial", link: "/tutorial" },
       { text: "Architecture", link: "/architecture" },
       { text: "Tooling", link: "/tooling" },

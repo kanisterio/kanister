@@ -167,15 +167,29 @@ func Secret(ctx context.Context, profile param.Profile) (*objectstore.Secret, ti
 // DeleteObject deletes exactly one object. Delete, in contrast, deletes every
 // object whose name starts with the suffix.
 func DeleteObject(ctx context.Context, profile param.Profile, secret *objectstore.Secret, suffix string) error {
+	s, err := newStreamer(ctx, profile, secret)
+	if err != nil {
+		return err
+	}
+	return s.Remove(ctx, ObjectName(profile.Location, suffix))
+}
+
+// ObjectVersion returns a value that changes when an object is replaced. It is
+// empty if the object doesn't exist.
+func ObjectVersion(ctx context.Context, profile param.Profile, secret *objectstore.Secret, suffix string) (string, error) {
+	s, err := newStreamer(ctx, profile, secret)
+	if err != nil {
+		return "", err
+	}
+	return s.Version(ctx, ObjectName(profile.Location, suffix))
+}
+
+func newStreamer(ctx context.Context, profile param.Profile, secret *objectstore.Secret) (objectstore.Streamer, error) {
 	pc, err := ProviderConfig(profile.Location, profile.SkipSSLVerify)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	streamer, err := objectstore.NewStreamer(ctx, pc, profile.Location.Bucket, objectstore.StaticSecret(secret))
-	if err != nil {
-		return err
-	}
-	return streamer.Remove(ctx, ObjectName(profile.Location, suffix))
+	return objectstore.NewStreamer(ctx, pc, profile.Location.Bucket, objectstore.StaticSecret(secret))
 }
 
 // providerConfigAndSecret converts a Profile to the settings and credentials that

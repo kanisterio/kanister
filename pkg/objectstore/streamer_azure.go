@@ -118,6 +118,20 @@ func (s *azureStreamer) Remove(ctx context.Context, name string) error {
 	return errkit.Wrap(err, "Failed to delete the object", "bucket", s.bucket, "name", name)
 }
 
+func (s *azureStreamer) Version(ctx context.Context, name string) (string, error) {
+	out, err := s.client.NewBlobClient(cloudName(name)).GetProperties(ctx, nil)
+	if bloberror.HasCode(err, bloberror.BlobNotFound) {
+		return "", nil
+	}
+	if err == nil && out.ETag == nil {
+		err = errkit.New("the reply has no ETag")
+	}
+	if err != nil {
+		return "", errkit.Wrap(err, "Failed to look up the object", "bucket", s.bucket, "name", name)
+	}
+	return string(*out.ETag), nil
+}
+
 type azurePartWriter struct {
 	client *blockblob.Client
 }

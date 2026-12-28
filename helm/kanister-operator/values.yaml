@@ -13,6 +13,70 @@ kanisterToolsImage:
 secureDefaultsForJobPods: false
 rbac:
   create: true
+  # clusterWide is the access of the controller in all namespaces. Blueprints that
+  # only use StreamBackup, StreamRestore and similar functions don't need it.
+  clusterWide:
+    # resources is access to all Kanister resources, and the right to create events.
+    # If it is false, the controller has it only in its own namespace.
+    resources: true
+    # volumes is access to volume snapshots and persistent volumes. Functions such
+    # as CreateCSISnapshot need it.
+    volumes: true
+  # storageSecrets lists the Secrets in the namespace of the controller that it can
+  # read, for example those of Profiles. Without a list, an admin has to grant it.
+  storageSecrets: []
+# jobPods has the settings for the pods of functions such as StreamBackup, which run
+# a command in the image of the user. See docs/job-pods.md.
+jobPods:
+  # namespace is where these pods run by default. Without it, they can only run in
+  # the namespace of the app. It can't be the namespace of the controller.
+  namespace: ''
+  # createNamespace creates that namespace with the restricted Pod Security level.
+  createNamespace: false
+  # onlyController adds an admission policy to that namespace. Only the controller
+  # can then create pods there, or run commands in them.
+  onlyController: true
+  # defaultTimeout is the longest time that a pod runs if the Blueprint says nothing.
+  defaultTimeout: 24h
+  # kando is the container with the storage credentials. A large backup needs more
+  # memory: about 200Mi for up to 100 GB, and 1200Mi for 1 TB.
+  kando:
+    image: ghcr.io/kanisterio/kando:0.121.0
+    imagePullPolicy: IfNotPresent
+    resources:
+      requests:
+        cpu: 100m
+        memory: 128Mi
+  # maxResources is the most that any container of such a pod can request or use, for
+  # example {memory: 4Gi, cpu: 2}. A container without a limit gets this one.
+  maxResources: {}
+  # allowedImages lists the images that Blueprints can use, for example
+  # registry.example.com/backup/*. An empty list allows all images.
+  allowedImages: []
+  # allowedPriorityClasses lists the priority classes that Blueprints can use.
+  allowedPriorityClasses: []
+  # defaults apply if a Blueprint says nothing else.
+  # container: resources, securityContext, imagePullPolicy
+  # pod: nodeSelector, affinity, tolerations, topologySpreadConstraints,
+  #      priorityClassName, runtimeClassName, imagePullSecrets
+  defaults: {}
+  # pod has fields that Blueprints can't set: dnsPolicy, dnsConfig, hostAliases,
+  # schedulerName, hostUsers
+  pod: {}
+  # pipeDelivery is how the kando-pipe program gets into the container of the user.
+  # initContainer copies it. auto mounts the kando image as a volume on Kubernetes
+  # 1.36 or later. The container runtime of all nodes has to support that.
+  pipeDelivery: initContainer
+  # failedPods is how long failed pods are kept, so that their logs can be read.
+  # The Secrets of a pod are always deleted at once.
+  failedPods:
+    # ttl keeps each pod for a time. keepLast keeps the last pods of each app and
+    # action.
+    policy: ttl
+    ttl: 1h
+    keep: 1
+  # appEvents creates an event with the reason of a failure in the namespace of the app.
+  appEvents: true
 serviceAccount:
   create: true
   name:

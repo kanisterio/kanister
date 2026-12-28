@@ -198,6 +198,81 @@ Example:
         cat /tmp/pipe-file
 ```
 
+### StreamBackup
+
+StreamBackup runs a backup command in an image of your choice and stores what the
+command writes. The image never gets the storage credentials. [Job pods](job-pods)
+describes the setup, the allowed fields and the reasons for failures.
+
+  | Argument       | Required | Type              | Description |
+  | -------------- | :------: | ----------------- | ----------- |
+  | path           | Yes      | string            | path of the backup, below the prefix of the Profile |
+  | container      | Yes      | Container         | the image, command and inputs, with the field names of Kubernetes |
+  | stream         | No       | string            | how the command sends the data: `stdout` (default) or `socket` |
+  | pod            | No       | PodSpec           | scheduling, volumes and pull secrets, with the field names of Kubernetes |
+  | timeout        | No       | string            | longest time that the pod can run, such as `2h` |
+  | kandoResources | No       | ResourceRequirements | resources of the container that stores the data |
+  | podLabels      | No       | map[string]string | extra labels of the pod |
+  | podAnnotations | No       | map[string]string | extra annotations of the pod |
+
+Outputs:
+
+  | Output | Type   | Description |
+  | ------ | ------ | ----------- |
+  | path   | string | path of the backup |
+  | size   | int    | size of the backup in bytes |
+
+Example:
+
+``` yaml
+- func: StreamBackup
+  name: dump
+  args:
+    path: "mysql/{{ .StatefulSet.Name }}/{{ .Time }}.sql"
+    timeout: 2h
+    container:
+      image: mysql:8.4
+      command:
+      - mysqldump
+      - --defaults-extra-file=/etc/mysql-login/my.cnf
+      - --single-transaction
+      - --all-databases
+      securityContext: {runAsUser: 999}
+      volumeMounts:
+      - {name: login, mountPath: /etc/mysql-login, readOnly: true}
+    pod:
+      volumes:
+      - name: login
+        secret: {secretName: orders-mysql-backup}
+```
+
+### StreamRestore
+
+StreamRestore reads a backup of StreamBackup and gives it to a restore command. It
+has the same arguments. `stream` is `stdin` (default) or `socket`.
+
+If the backup can't be read completely, the command is stopped and the phase fails.
+
+``` yaml
+- func: StreamRestore
+  name: load
+  args:
+    path: "{{ .ArtifactsIn.dump.KeyValue.path }}"
+    timeout: 4h
+    container:
+      image: mysql:8.4
+      command: ["mysql", "--defaults-extra-file=/etc/mysql-login/my.cnf"]
+      securityContext: {runAsUser: 999}
+      volumeMounts:
+      - {name: login, mountPath: /etc/mysql-login, readOnly: true}
+    pod:
+      volumes:
+      - name: login
+        secret: {secretName: orders-mysql-restore}
+```
+
+Use the [LocationDelete](#locationdelete) function to delete the backup.
+
 ### ScaleWorkload
 
 ScaleWorkload is used to scale up or scale down a Kubernetes workload.

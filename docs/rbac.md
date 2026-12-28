@@ -63,3 +63,9 @@ This approach enhances security by granting only the necessary permissions.
 After setting up the required `Role`/`RoleBinding`, Kanister will be able
 to successfully perform snapshot and restore operations in the application's
 namespace.
+
+## Permissions for job pods
+
+`StreamBackup` and `StreamRestore` don't need the `edit` `ClusterRole`. The admin
+of an app grants access to single Secrets and ConfigMaps instead. See
+[Job pods](job-pods).
