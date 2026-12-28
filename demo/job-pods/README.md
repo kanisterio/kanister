@@ -12,7 +12,7 @@ request, in the `job-pods` jobs of [main.yaml](../../.github/workflows/main.yaml
 ## Before you start
 
 - Docker with about 4 CPUs, 8 GB of memory and 15 GB of disk space
-- `kind` 0.33 or later, `kubectl`, `helm` 3 or later, `bash` and `git`
+- `kind` 0.33 or later, `kubectl`, `helm` 3 or later, `bash`, `curl` and `git`
 - Access to Docker Hub, `ghcr.io`, `registry.k8s.io`, `proxy.golang.org` and GitHub
 
 Linux and macOS work. On Windows, use WSL 2.
@@ -36,6 +36,10 @@ PAUSE=1 ./demo.sh backup restore
 
 Run `setup` first. `isolation` looks at the pod that `failure` leaves behind. You can
 repeat all scenes as often as you like.
+
+`./demo.sh large` isn't part of `all`. It backs up 3 GiB, or the number of bytes in
+`LARGE_SIZE`, prints how much memory `kando` needed for that, restores the stream and
+compares its checksum. It takes a few minutes and 10 GB more disk space.
 
 ## The scenes
 

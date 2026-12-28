@@ -35,6 +35,7 @@ SNAPSHOTTER_VERSION=v8.7.1
 BUILD=build
 KANCTL="${KANCTL:-$BUILD/kanctl}"
 
+LARGE_SIZE="${LARGE_SIZE:-3221225472}"
 SCENES="setup blueprint backup restore failure isolation before kopia files databases"
 
 bold() { printf '\033[1m%s\033[0m\n' "$*"; }
@@ -76,6 +77,14 @@ stored_bytes() { objects "$1" | awk '{sum+=$1} END {print sum+0}'; }
 
 field() { kubectl -n kanister get actionset "$1" -o jsonpath="$2"; }
 
+# kando_memory asks the kubelet for the working set of the kando container, in bytes.
+kando_memory() {
+  local node
+  node=$(kubectl get nodes -o jsonpath='{.items[0].metadata.name}')
+  kubectl get --raw "/api/v1/nodes/$node/proxy/metrics/resource" 2>/dev/null |
+    awk -v pod="pod=\"$1\"" '/^container_memory_working_set_bytes/ && /container="kando"/ && index($0, pod) {printf "%d", $2}'
+}
+
 # finish waits for the end of an ActionSet, which has to be the given one.
 finish() {
   local state=""
@@ -110,7 +119,7 @@ nothing_left() {
 
 up() {
   scene "Create a cluster with Kubernetes $KUBE_VERSION, and the images from this code"
-  for tool in docker kind kubectl helm; do
+  for tool in docker kind kubectl helm curl; do
     command -v "$tool" >/dev/null || fail "$tool isn't installed"
   done
   run "kind create cluster --name $CLUSTER --image kindest/node:$KUBE_VERSION --wait 3m"
@@ -123,8 +132,12 @@ up() {
 
 drivers() {
   scene "Install a storage driver with snapshots, and an S3 server"
-  local crds="https://raw.githubusercontent.com/kubernetes-csi/external-snapshotter/$SNAPSHOTTER_VERSION/client/config/crd/snapshot.storage.k8s.io"
-  run "kubectl apply -f ${crds}_volumesnapshots.yaml -f ${crds}_volumesnapshotclasses.yaml -f ${crds}_volumesnapshotcontents.yaml"
+  local crds="https://raw.githubusercontent.com/kubernetes-csi/external-snapshotter/$SNAPSHOTTER_VERSION/client/config/crd"
+  mkdir -p "$BUILD/crds"
+  for crd in volumesnapshots volumesnapshotclasses volumesnapshotcontents; do
+    curl --fail --silent --show-error --location --retry 5 --retry-all-errors --output "$BUILD/crds/$crd.yaml" "$crds/snapshot.storage.k8s.io_$crd.yaml"
+  done
+  run "kubectl apply -f $BUILD/crds"
   run "kubectl wait --for=condition=Established crd/volumesnapshotclasses.snapshot.storage.k8s.io --timeout=1m"
   run "kubectl apply -f manifests/csi-hostpath.yaml"
   run "kubectl apply -f manifests/storage.yaml"
@@ -368,12 +381,38 @@ databases() {
   example mongo MongoDB mongo-stream mongo_data mongo_destroy
 }
 
+# large isn't part of "all", because it takes time and twice this space on the disk.
+large() {
+  scene "Extra: a backup of $LARGE_SIZE bytes"
+  run "kubectl apply -f blueprints/large.yaml"
+  kubectl -n kanister delete actionset large --ignore-not-found >/dev/null
+  action large complete --action backup --blueprint large --statefulset orders/orders --profile kanister/orders-storage --options size="$LARGE_SIZE" &
+  local job=$! pod="" peak=0 now
+  while kill -0 $job 2>/dev/null; do
+    [ -n "$pod" ] || pod=$(field large '{.status.actions[0].phases[0].run.podName}' 2>/dev/null || true)
+    if [ -n "$pod" ]; then
+      now=$(kando_memory "$pod")
+      [ "${now:-0}" -le "$peak" ] || peak=$now
+    fi
+    sleep 1
+  done
+  wait $job
+  same "Size of the backup" "$LARGE_SIZE" "$(field large '{.status.actions[0].phases[0].output.size}')"
+  [ "$peak" -gt 0 ] || fail "there are no numbers of the memory of kando"
+  good "kando used at most $((peak / 1048576)) MiB of memory"
+  note "The restore compares the checksum:"
+  action large-restore complete --action restore --from large --profile kanister/orders-storage --options size="$LARGE_SIZE"
+  action large-delete complete --action delete --from large --profile kanister/orders-storage
+  same "Objects left" "" "$(objects large/)"
+}
+
 usage() {
   cat <<EOM
-Usage: $0 up | down | drivers | tests | all | <scene>...
+Usage: $0 up | down | drivers | tests | large | all | <scene>...
 
   up       creates the cluster and builds the images
   all      runs every scene in order: $SCENES
+  large    backs up LARGE_SIZE bytes, by default 3 GiB
   tests    runs the Go tests that need a cluster. This removes Kanister, which
            the scene setup installs again
   down     deletes the cluster
@@ -397,7 +436,7 @@ fi
 for step in "$@"; do
   case "$step" in
     files) files_scene;;
-    up|down|drivers|tests|setup|blueprint|backup|restore|failure|isolation|before|kopia|databases) "$step";;
+    up|down|drivers|tests|setup|blueprint|backup|restore|failure|isolation|before|kopia|databases|large) "$step";;
     *) usage;;
   esac
 done

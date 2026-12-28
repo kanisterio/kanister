@@ -1,0 +1,55 @@
+# Backs up a stream of any size that nobody has to store first: a list of numbers, so
+# that a missing or repeated part changes the checksum. The restore only checks that.
+apiVersion: cr.kanister.io/v1alpha1
+kind: Blueprint
+metadata:
+  name: large
+  namespace: kanister
+actions:
+  backup:
+    outputArtifacts:
+      stream:
+        keyValue:
+          path: "{{ .Phases.send.Output.path }}"
+    phases:
+    - func: StreamBackup
+      name: send
+      args:
+        path: "large/{{ .Time }}"
+        container:
+          image: postgres:17-alpine
+          command:
+          - sh
+          - -c
+          - |
+            seq 1 9999999999 | head -c "$SIZE"
+          securityContext: {runAsUser: 70}
+          env: &env
+          - name: SIZE
+            value: "{{ .Options.size }}"
+  restore:
+    inputArtifactNames: ["stream"]
+    phases:
+    - func: StreamRestore
+      name: receive
+      args:
+        path: "{{ .ArtifactsIn.stream.KeyValue.path }}"
+        container:
+          image: postgres:17-alpine
+          command:
+          - sh
+          - -c
+          - |
+            want=$(seq 1 9999999999 | head -c "$SIZE" | sha256sum)
+            got=$(sha256sum)
+            echo "sent $want, received $got" >&2
+            [ "$want" = "$got" ]
+          securityContext: {runAsUser: 70}
+          env: *env
+  delete:
+    inputArtifactNames: ["stream"]
+    phases:
+    - func: LocationDelete
+      name: remove
+      args:
+        artifact: "{{ .ArtifactsIn.stream.KeyValue.path }}"

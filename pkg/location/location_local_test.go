@@ -18,14 +18,18 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing/iotest"
 
 	"gopkg.in/check.v1"
+	corev1 "k8s.io/api/core/v1"
 
 	crv1alpha1 "github.com/kanisterio/kanister/pkg/apis/cr/v1alpha1"
 	"github.com/kanisterio/kanister/pkg/objectstore"
 	"github.com/kanisterio/kanister/pkg/param"
+	"github.com/kanisterio/kanister/pkg/secrets"
 	"github.com/kanisterio/kanister/pkg/testutil/fakes3"
 )
 
@@ -109,4 +113,46 @@ func (s *LocalLocationSuite) TestUnsupportedLocations(c *check.C) {
 	p.Location.Type = crv1alpha1.LocationTypeAzure
 	p.Credential = param.Credential{Type: param.CredentialTypeKeyPair, KeyPair: &param.KeyPair{ID: "a", Secret: "not base64!"}}
 	c.Assert(Write(ctx, strings.NewReader(""), p, "a"), check.NotNil)
+}
+
+// With a workload identity, the only credential is a token in a file.
+func (s *LocalLocationSuite) TestAzureWorkloadIdentity(c *check.C) {
+	profile := param.Profile{
+		Location: crv1alpha1.Location{Type: crv1alpha1.LocationTypeAzure, Bucket: "container"},
+		Credential: param.Credential{Type: param.CredentialTypeSecret, Secret: &corev1.Secret{
+			Type: corev1.SecretType(secrets.AzureSecretType),
+			Data: map[string][]byte{
+				secrets.AzureStorageAccountID:  []byte("account"),
+				secrets.AzureFederatedIdentity: []byte("true"),
+			},
+		}},
+	}
+	token := filepath.Join(c.MkDir(), "token")
+	c.Assert(os.WriteFile(token, []byte("a-token\n"), 0o600), check.IsNil)
+	empty := filepath.Join(c.MkDir(), "empty")
+	c.Assert(os.WriteFile(empty, []byte("\n"), 0o600), check.IsNil)
+	defer func() { c.Check(os.Unsetenv(AzureSASTokenFileEnv), check.IsNil) }()
+	for file, want := range map[string]string{
+		"":          ".*AZURE_SAS_TOKEN_FILE is not set.*",
+		token + "x": ".*Failed to read Azure SAS token file.*",
+		empty:       ".*is empty",
+		token:       "",
+	} {
+		c.Assert(os.Setenv(AzureSASTokenFileEnv, file), check.IsNil)
+		_, secret, err := providerConfigAndSecret(context.Background(), objectstore.ProviderTypeAzure, profile)
+		if want != "" {
+			c.Assert(err, check.ErrorMatches, want)
+			continue
+		}
+		c.Assert(err, check.IsNil)
+		c.Assert(secret.Azure.SASToken, check.Equals, "a-token")
+	}
+}
+
+func (s *LocalLocationSuite) TestWrongCredentials(c *check.C) {
+	s.profile.Credential = param.Credential{Type: "other"}
+	_, _, err := providerConfigAndSecret(context.Background(), objectstore.ProviderTypeS3, s.profile)
+	c.Assert(err, check.ErrorMatches, "Unsupported type 'other' for credential.*")
+	_, _, err = providerConfigAndSecret(context.Background(), "other", s.profile)
+	c.Assert(err, check.ErrorMatches, "unknown or unsupported provider type 'other'.*")
 }

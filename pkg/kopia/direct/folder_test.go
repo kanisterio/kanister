@@ -191,6 +191,25 @@ func (s *DirectSuite) TestFilesOfOthers(c *check.C) {
 	c.Assert(err, check.ErrorMatches, "(?s).*could not change owner.*")
 }
 
+func (s *DirectSuite) TestNoFolder(c *check.C) {
+	ctx := context.Background()
+	r := s.mustOpen(c, Options{Create: true})
+	_, err := r.SaveFolder(ctx, "x", nil, filepath.Join(c.MkDir(), "missing"))
+	c.Assert(err, check.ErrorMatches, "(?s)Failed to open the folder.*")
+	_, err = r.RestoreFolder(ctx, "missing", c.MkDir())
+	c.Assert(err, check.NotNil)
+	// The target is a file.
+	from := c.MkDir()
+	write(c, from, "file", "content", 0o644)
+	saved, err := r.SaveFolder(ctx, "x", nil, from)
+	c.Assert(err, check.IsNil)
+	_, err = r.RestoreFolder(ctx, saved.ID, filepath.Join(from, "file"))
+	c.Assert(err, check.ErrorMatches, "(?s).*already exists and it is not a directory.*")
+	content, err := os.ReadFile(filepath.Join(from, "file"))
+	c.Assert(err, check.IsNil)
+	c.Assert(string(content), check.Equals, "content")
+}
+
 func (s *DirectSuite) TestFolderAndBrokenStorage(c *check.C) {
 	ctx := context.Background()
 	from := c.MkDir()
