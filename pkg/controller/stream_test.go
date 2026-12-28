@@ -473,3 +473,85 @@ func (s *StreamSuite) TestInterruptedRuns(c *check.C) {
 	c.Assert(as.Status.Error.Message, check.Matches, "ControllerRestarted: .*Data may be left at long.*")
 	s.waitUntilGone(c, run)
 }
+
+// runAction runs an action with more than one phase and returns its status.
+func (s *StreamSuite) runAction(c *check.C, action *crv1alpha1.BlueprintAction) *crv1alpha1.ActionSet {
+	ctx := context.Background()
+	bp, err := s.crCli.Blueprints(s.controller).Create(ctx, &crv1alpha1.Blueprint{
+		ObjectMeta: metav1.ObjectMeta{GenerateName: "stream-"},
+		Actions:    map[string]*crv1alpha1.BlueprintAction{"run": action},
+	}, metav1.CreateOptions{})
+	c.Assert(err, check.IsNil)
+	as, err := s.crCli.ActionSets(s.controller).Create(ctx, &crv1alpha1.ActionSet{
+		ObjectMeta: metav1.ObjectMeta{GenerateName: "stream-"},
+		Spec: &crv1alpha1.ActionSetSpec{Actions: []crv1alpha1.ActionSpec{{
+			Name:      "run",
+			Blueprint: bp.Name,
+			Object:    crv1alpha1.ObjectReference{APIVersion: "v1", Resource: "configmaps", Name: "orders-db", Namespace: s.app},
+			Profile:   &crv1alpha1.ObjectReference{Name: "storage", Namespace: s.controller},
+			Options:   map[string]string{"greeting": "hello"},
+		}}},
+	}, metav1.CreateOptions{})
+	c.Assert(err, check.IsNil)
+	return s.finish(c, as.Name)
+}
+
+func streamPhase(c *check.C, name, path, script string) crv1alpha1.BlueprintPhase {
+	args := map[string]any{}
+	c.Assert(yaml.Unmarshal([]byte(command(path, script)), &args), check.IsNil)
+	return crv1alpha1.BlueprintPhase{Func: "StreamBackup", Name: name, Args: args}
+}
+
+// TestDeferredPhase uses two backups in one action. The deferred one runs even if
+// the first one fails.
+func (s *StreamSuite) TestDeferredPhase(c *check.C) {
+	for _, tc := range []struct {
+		name, main, deferred   string
+		state                  crv1alpha1.State
+		reason, deferredReason jobpod.Reason
+	}{
+		{name: "good", main: "echo a", deferred: "echo b", state: crv1alpha1.StateComplete},
+		{name: "main", main: "exit 3", deferred: "echo b", state: crv1alpha1.StateFailed, reason: jobpod.ReasonCommandFailed},
+		{name: "deferred", main: "echo a", deferred: "true", state: crv1alpha1.StateFailed, deferredReason: jobpod.ReasonNoDataSaved},
+	} {
+		deferred := streamPhase(c, "after", "deferred/"+tc.name+"/after", tc.deferred)
+		as := s.runAction(c, &crv1alpha1.BlueprintAction{
+			Phases:     []crv1alpha1.BlueprintPhase{streamPhase(c, "main", "deferred/"+tc.name+"/main", tc.main)},
+			DeferPhase: &deferred,
+		})
+		comment := check.Commentf("%s: %+v", tc.name, as.Status)
+		// The state can change once more after the first phase has failed.
+		as = s.waitFor(c, as.Name, func(as *crv1alpha1.ActionSet) bool {
+			run := as.Status.Actions[0].DeferPhase.Run
+			return run != nil && run.EndTime != nil
+		})
+		c.Assert(as.Status.State, check.Equals, tc.state, comment)
+		action := as.Status.Actions[0]
+		c.Assert(action.Phases[0].Run.Reason, check.Equals, string(tc.reason), comment)
+		c.Assert(action.DeferPhase.Run.Reason, check.Equals, string(tc.deferredReason), comment)
+		c.Assert(action.DeferPhase.Run.PodName == action.Phases[0].Run.PodName, check.Equals, false)
+		if s.canClean {
+			c.Assert(s.stored(c, "deferred/"+tc.name+"/main"), check.Equals, tc.reason == "")
+			c.Assert(s.stored(c, "deferred/"+tc.name+"/after"), check.Equals, tc.deferredReason == "")
+		}
+	}
+}
+
+// TestParallelRuns makes sure that runs at the same time don't mix up their data.
+func (s *StreamSuite) TestParallelRuns(c *check.C) {
+	const runs = 6
+	for _, function := range []string{"StreamBackup", "StreamRestore"} {
+		var names []string
+		for i := range runs {
+			script := fmt.Sprintf("yes backup-%d | head -c 5000000", i)
+			if function == "StreamRestore" {
+				script = fmt.Sprintf("cat > /tmp/got; yes backup-%d | head -c 5000000 | cmp - /tmp/got", i)
+			}
+			names = append(names, s.launch(c, function, command(fmt.Sprintf("parallel/%d", i), script), nil))
+		}
+		for _, name := range names {
+			as := s.finish(c, name)
+			c.Assert(as.Status.State, check.Equals, crv1alpha1.StateComplete, check.Commentf("%+v", as.Status))
+		}
+	}
+}

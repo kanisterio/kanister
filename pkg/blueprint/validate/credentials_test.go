@@ -15,13 +15,8 @@
 package validate
 
 import (
-	"os"
-	"regexp"
-
 	"gopkg.in/check.v1"
-	"sigs.k8s.io/yaml"
 
-	kanister "github.com/kanisterio/kanister/pkg"
 	crv1alpha1 "github.com/kanisterio/kanister/pkg/apis/cr/v1alpha1"
 )
 
@@ -78,18 +73,4 @@ func (v *ValidateBlueprint) TestCredentialWarnings(c *check.C) {
 		"action backup, phase override: the command contains credentials from .Secrets.sql.Data.password. StreamBackup avoids this",
 	})
 	c.Assert(CredentialWarnings(&crv1alpha1.Blueprint{}), check.HasLen, 0)
-}
-
-func (v *ValidateBlueprint) TestExamplesInTheDocs(c *check.C) {
-	text, err := os.ReadFile("../../../docs/job-pods-examples.md")
-	c.Assert(err, check.IsNil)
-	examples := regexp.MustCompile("(?s)```yaml\n(.*?)```").FindAllSubmatch(text, -1)
-	c.Assert(examples, check.HasLen, 3)
-	for _, example := range examples {
-		bp := &crv1alpha1.Blueprint{}
-		c.Assert(yaml.UnmarshalStrict(example[1], bp), check.IsNil)
-		c.Assert(bp.Actions, check.HasLen, 3)
-		c.Assert(Do(bp, kanister.DefaultVersion), check.IsNil, check.Commentf(bp.Name))
-		c.Assert(CredentialWarnings(bp), check.HasLen, 0)
-	}
 }

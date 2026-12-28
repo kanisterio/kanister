@@ -34,7 +34,7 @@ import (
 )
 
 // These name the classes of a storage driver that supports snapshots. The driver
-// has to mount its volumes for real, which the one in the CI cluster doesn't.
+// has to mount its volumes for real, like the one that demo/job-pods installs.
 const (
 	testStorageClassEnv       = "TEST_CSI_STORAGE_CLASS"
 	testRetainStorageClassEnv = "TEST_CSI_RETAIN_STORAGE_CLASS"
