@@ -1,0 +1,29 @@
+# A backup that breaks: the dump sends one megabyte, and then it fails.
+apiVersion: cr.kanister.io/v1alpha1
+kind: Blueprint
+metadata:
+  name: postgres-broken
+  namespace: kanister
+actions:
+  backup:
+    phases:
+    - func: StreamBackup
+      name: dump
+      args:
+        path: "postgres/{{ .StatefulSet.Namespace }}/{{ .StatefulSet.Name }}/{{ .Time }}"
+        container:
+          image: postgres:17-alpine
+          command:
+          - sh
+          - -c
+          - |
+            pg_dump --format=plain | head -c 1000000
+            echo "pg_dump: error: the database went away" >&2
+            exit 1
+          securityContext: {runAsUser: 70}
+          env:
+          - {name: PGHOST, value: "{{ .StatefulSet.Name }}.{{ .StatefulSet.Namespace }}.svc"}
+          - name: PGUSER
+            valueFrom: {secretKeyRef: {name: orders-db-backup, key: username}}
+          - name: PGPASSWORD
+            valueFrom: {secretKeyRef: {name: orders-db-backup, key: password}}

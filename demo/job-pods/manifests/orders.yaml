@@ -1,0 +1,105 @@
+# The app: PostgreSQL from its official image, and a volume with uploaded files.
+# Nothing here comes from Kanister, except for the access at the end.
+apiVersion: v1
+kind: Namespace
+metadata: {name: orders}
+---
+apiVersion: v1
+kind: Secret
+metadata: {name: orders-db-backup, namespace: orders}
+stringData: {username: postgres, password: demo-database-secret}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: orders, namespace: orders}
+spec:
+  clusterIP: None
+  selector: {app: orders}
+  ports: [{port: 5432}]
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata: {name: orders, namespace: orders}
+spec:
+  serviceName: orders
+  selector: {matchLabels: {app: orders}}
+  template:
+    metadata: {labels: {app: orders}}
+    spec:
+      containers:
+      - name: postgres
+        image: postgres:17-alpine
+        env:
+        - name: POSTGRES_PASSWORD
+          valueFrom: {secretKeyRef: {name: orders-db-backup, key: password}}
+        readinessProbe:
+          exec: {command: [pg_isready, -h, 127.0.0.1, -U, postgres]}
+          periodSeconds: 1
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: orders-uploads, namespace: orders}
+spec:
+  storageClassName: csi-hostpath
+  accessModes: [ReadWriteOnce]
+  resources: {requests: {storage: 100Mi}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: uploads, namespace: orders}
+spec:
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: uploads}}
+  template:
+    metadata: {labels: {app: uploads}}
+    spec:
+      securityContext: {runAsUser: 1000, runAsGroup: 1000, fsGroup: 1000}
+      terminationGracePeriodSeconds: 0
+      containers:
+      - name: web
+        image: busybox:1.37
+        command: [sleep, infinity]
+        volumeMounts: [{name: uploads, mountPath: /uploads}]
+      volumes:
+      - name: uploads
+        persistentVolumeClaim: {claimName: orders-uploads}
+---
+# The admin of the app decides what Kanister may read here.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: kanister-backup-inputs, namespace: orders}
+rules:
+- apiGroups: [""]
+  resources: ["secrets", "configmaps"]
+  resourceNames: ["orders-db-backup"]
+  verbs: ["get"]
+- apiGroups: [""]
+  resources: ["events"]
+  verbs: ["create"]
+- apiGroups: ["apps"]
+  resources: ["statefulsets"]
+  resourceNames: ["orders"]
+  verbs: ["get"]
+- apiGroups: [""]
+  resources: ["pods"]
+  verbs: ["list"]
+# For the backup of the files
+- apiGroups: ["apps"]
+  resources: ["deployments"]
+  resourceNames: ["uploads"]
+  verbs: ["get"]
+- apiGroups: ["apps"]
+  resources: ["replicasets"]
+  verbs: ["list"]
+- apiGroups: [""]
+  resources: ["persistentvolumeclaims"]
+  verbs: ["get", "list", "create", "patch", "delete"]
+- apiGroups: ["snapshot.storage.k8s.io"]
+  resources: ["volumesnapshots"]
+  verbs: ["get", "create", "delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: kanister-backup-inputs, namespace: orders}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: kanister-backup-inputs}
+subjects: [{kind: ServiceAccount, name: kanister-kanister-operator, namespace: kanister}]

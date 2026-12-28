@@ -1,0 +1,66 @@
+# The same backup as in postgres.yaml, but in an encrypted Kopia repository that
+# stores the parts that several backups have in common only once.
+apiVersion: cr.kanister.io/v1alpha1
+kind: Blueprint
+metadata:
+  name: postgres-kopia
+  namespace: kanister
+actions:
+  backup:
+    outputArtifacts:
+      dump:
+        keyValue:
+          repositoryPath: "{{ .Phases.dump.Output.repositoryPath }}"
+        kopiaSnapshot: "{{ .Phases.dump.Output.kopiaSnapshot }}"
+    phases:
+    - func: StreamBackup
+      name: dump
+      args:
+        format: kopia
+        kopia:
+          repositoryPath: "kopia/{{ .StatefulSet.Namespace }}/{{ .StatefulSet.Name }}"
+          passwordSecret: {name: orders-kopia, key: password}
+        timeout: 2h
+        container:
+          image: postgres:17-alpine
+          # Kopia can't find common parts in compressed data.
+          command: ["pg_dump", "--format=custom", "--compress=0"]
+          securityContext: {runAsUser: 70}
+          env: &login
+          - {name: PGHOST, value: "{{ .StatefulSet.Name }}.{{ .StatefulSet.Namespace }}.svc"}
+          - {name: PGDATABASE, value: postgres}
+          - name: PGUSER
+            valueFrom: {secretKeyRef: {name: orders-db-backup, key: username}}
+          - name: PGPASSWORD
+            valueFrom: {secretKeyRef: {name: orders-db-backup, key: password}}
+  restore:
+    inputArtifactNames: ["dump"]
+    phases:
+    - func: StreamRestore
+      name: load
+      args:
+        format: kopia
+        kopia: &snapshot
+          repositoryPath: "{{ .ArtifactsIn.dump.KeyValue.repositoryPath }}"
+          snapshot: "{{ .ArtifactsIn.dump.KopiaSnapshot }}"
+          passwordSecret: {name: orders-kopia, key: password}
+        timeout: 4h
+        container:
+          image: postgres:17-alpine
+          command:
+          - pg_restore
+          - --clean
+          - --if-exists
+          - --single-transaction
+          - --exit-on-error
+          - --dbname=postgres
+          securityContext: {runAsUser: 70}
+          env: *login
+  delete:
+    inputArtifactNames: ["dump"]
+    phases:
+    - func: StreamDelete
+      name: remove
+      args:
+        format: kopia
+        kopia: *snapshot

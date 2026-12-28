@@ -1,0 +1,64 @@
+# The app for the MongoDB example.
+apiVersion: v1
+kind: Namespace
+metadata: {name: orders-mongo}
+---
+apiVersion: v1
+kind: Secret
+metadata: {name: orders-mongo-backup, namespace: orders-mongo}
+stringData:
+  login.yaml: "uri: mongodb://root:demo-database-secret@orders.orders-mongo.svc/?authSource=admin"
+---
+apiVersion: v1
+kind: Service
+metadata: {name: orders, namespace: orders-mongo}
+spec:
+  clusterIP: None
+  selector: {app: orders}
+  ports: [{port: 27017}]
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata: {name: orders, namespace: orders-mongo}
+spec:
+  serviceName: orders
+  selector: {matchLabels: {app: orders}}
+  template:
+    metadata: {labels: {app: orders}}
+    spec:
+      containers:
+      - name: db
+        image: mongo:8
+        env:
+        - {name: MONGO_INITDB_ROOT_USERNAME, value: root}
+        - {name: MONGO_INITDB_ROOT_PASSWORD, value: demo-database-secret}
+        readinessProbe:
+          exec: {command: [mongosh, --host=127.0.0.1, --username=root, --password=demo-database-secret, --quiet, --eval, "1"]}
+          periodSeconds: 3
+          timeoutSeconds: 10
+---
+# The admin of the app decides what Kanister may read here.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: kanister-backup-inputs, namespace: orders-mongo}
+rules:
+- apiGroups: [""]
+  resources: ["secrets", "configmaps"]
+  resourceNames: ["orders-mongo-backup"]
+  verbs: ["get"]
+- apiGroups: [""]
+  resources: ["events"]
+  verbs: ["create"]
+- apiGroups: ["apps"]
+  resources: ["statefulsets"]
+  resourceNames: ["orders"]
+  verbs: ["get"]
+- apiGroups: [""]
+  resources: ["pods"]
+  verbs: ["list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: kanister-backup-inputs, namespace: orders-mongo}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: kanister-backup-inputs}
+subjects: [{kind: ServiceAccount, name: kanister-kanister-operator, namespace: kanister}]

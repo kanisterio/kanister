@@ -1,0 +1,69 @@
+# The app for the MySQL example.
+apiVersion: v1
+kind: Namespace
+metadata: {name: orders-mysql}
+---
+apiVersion: v1
+kind: Secret
+metadata: {name: orders-mysql-backup, namespace: orders-mysql}
+stringData:
+  my.cnf: |
+    [client]
+    host=orders.orders-mysql.svc
+    user=root
+    password="demo-database-secret"
+---
+apiVersion: v1
+kind: Service
+metadata: {name: orders, namespace: orders-mysql}
+spec:
+  clusterIP: None
+  selector: {app: orders}
+  ports: [{port: 3306}]
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata: {name: orders, namespace: orders-mysql}
+spec:
+  serviceName: orders
+  selector: {matchLabels: {app: orders}}
+  template:
+    metadata: {labels: {app: orders}}
+    spec:
+      containers:
+      - name: db
+        image: mysql:8.4
+        env:
+        - {name: MYSQL_ROOT_PASSWORD, value: demo-database-secret}
+        - {name: MYSQL_DATABASE, value: shop}
+        # The server that prepares the data folder doesn't accept TCP connections.
+        readinessProbe:
+          exec: {command: [mysqladmin, ping, --host=127.0.0.1, --user=root, --password=demo-database-secret]}
+          periodSeconds: 2
+          timeoutSeconds: 5
+---
+# The admin of the app decides what Kanister may read here.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: kanister-backup-inputs, namespace: orders-mysql}
+rules:
+- apiGroups: [""]
+  resources: ["secrets", "configmaps"]
+  resourceNames: ["orders-mysql-backup"]
+  verbs: ["get"]
+- apiGroups: [""]
+  resources: ["events"]
+  verbs: ["create"]
+- apiGroups: ["apps"]
+  resources: ["statefulsets"]
+  resourceNames: ["orders"]
+  verbs: ["get"]
+- apiGroups: [""]
+  resources: ["pods"]
+  verbs: ["list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: kanister-backup-inputs, namespace: orders-mysql}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: kanister-backup-inputs}
+subjects: [{kind: ServiceAccount, name: kanister-kanister-operator, namespace: kanister}]

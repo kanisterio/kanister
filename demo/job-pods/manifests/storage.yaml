@@ -1,0 +1,29 @@
+# An S3 server for tests, and the credentials that Kanister uses for it. The server
+# doesn't check them, but the demo searches for them.
+# The second bucket is for the tests of Kanister.
+apiVersion: v1
+kind: Namespace
+metadata: {name: s3mock}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: s3mock, namespace: s3mock}
+spec:
+  selector: {matchLabels: {app: s3mock}}
+  template:
+    metadata: {labels: {app: s3mock}}
+    spec:
+      containers:
+      - name: s3mock
+        image: adobe/s3mock:5.2.3
+        ports: [{containerPort: 9090}]
+        env: [{name: COM_ADOBE_TESTING_S3MOCK_STORE_INITIAL_BUCKETS, value: "demo-backups,tests.kanister.io"}]
+        readinessProbe: {tcpSocket: {port: 9090}, periodSeconds: 2}
+        resources: {requests: {memory: 512Mi}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: s3mock, namespace: s3mock}
+spec:
+  selector: {app: s3mock}
+  ports: [{port: 9000, targetPort: 9090}]

@@ -1,0 +1,52 @@
+apiVersion: cr.kanister.io/v1alpha1
+kind: Blueprint
+metadata:
+  name: mongo-stream
+  namespace: kanister
+actions:
+  backup:
+    outputArtifacts:
+      dump:
+        keyValue:
+          path: "{{ .Phases.dump.Output.path }}"
+    phases:
+    - func: StreamBackup
+      name: dump
+      args:
+        path: "mongo/{{ .StatefulSet.Namespace }}/{{ .StatefulSet.Name }}/{{ .Time }}.archive.gz"
+        timeout: 2h
+        container:
+          image: mongo:8
+          command: ["mongodump", "--config=/etc/mongo-login/login.yaml", "--archive", "--gzip"]
+          securityContext: {runAsUser: 999}
+          volumeMounts:
+          - {name: login, mountPath: /etc/mongo-login, readOnly: true}
+        pod:
+          volumes:
+          - name: login
+            secret: {secretName: orders-mongo-backup}
+  restore:
+    inputArtifactNames: ["dump"]
+    phases:
+    - func: StreamRestore
+      name: load
+      args:
+        path: "{{ .ArtifactsIn.dump.KeyValue.path }}"
+        timeout: 4h
+        container:
+          image: mongo:8
+          command: ["mongorestore", "--config=/etc/mongo-login/login.yaml", "--archive", "--gzip", "--drop"]
+          securityContext: {runAsUser: 999}
+          volumeMounts:
+          - {name: login, mountPath: /etc/mongo-login, readOnly: true}
+        pod:
+          volumes:
+          - name: login
+            secret: {secretName: orders-mongo-backup}
+  delete:
+    inputArtifactNames: ["dump"]
+    phases:
+    - func: LocationDelete
+      name: remove
+      args:
+        artifact: "{{ .ArtifactsIn.dump.KeyValue.path }}"

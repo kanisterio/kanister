@@ -1,0 +1,40 @@
+# Saves the files on a volume of the app from a CSI snapshot of it. This needs
+# jobPods.fileBackups=true in the Helm chart.
+apiVersion: cr.kanister.io/v1alpha1
+kind: Blueprint
+metadata:
+  name: files
+  namespace: kanister
+actions:
+  backup:
+    outputArtifacts:
+      files:
+        keyValue:
+          repositoryPath: "{{ .Phases.save.Output.repositoryPath }}"
+        kopiaSnapshot: "{{ .Phases.save.Output.kopiaSnapshot }}"
+    phases:
+    - func: BackupVolume
+      name: save
+      args:
+        volumeClaim: orders-uploads
+        snapshotClass: csi-snapshots
+        runAs: {user: 1000, group: 1000}
+        timeout: 2h
+        kopia:
+          repositoryPath: "kopia/{{ .Deployment.Namespace }}/files"
+          passwordSecret: {name: orders-kopia, key: password}
+  restore:
+    inputArtifactNames: ["files"]
+    phases:
+    - func: RestoreVolume
+      name: load
+      args:
+        volumeClaim: orders-uploads-restored
+        storageClass: csi-hostpath
+        size: 100Mi
+        runAs: {user: 1000, group: 1000}
+        timeout: 2h
+        kopia:
+          repositoryPath: "{{ .ArtifactsIn.files.KeyValue.repositoryPath }}"
+          snapshot: "{{ .ArtifactsIn.files.KopiaSnapshot }}"
+          passwordSecret: {name: orders-kopia, key: password}

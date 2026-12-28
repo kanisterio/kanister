@@ -1,0 +1,39 @@
+# A backup image that can't be trusted. It searches its container for the login of
+# the database and for the key of the storage. What it finds is the backup.
+apiVersion: cr.kanister.io/v1alpha1
+kind: Blueprint
+metadata:
+  name: nosy
+  namespace: kanister
+actions:
+  backup:
+    phases:
+    - func: StreamBackup
+      name: search
+      args:
+        path: nosy/report
+        container:
+          image: postgres:17-alpine
+          command:
+          - sh
+          - -c
+          - |
+            sleep 10 # Time to look at this pod from outside
+            # The parts are joined here, so that this script doesn't find itself.
+            for name in database storage; do
+              value="demo-$name"; value="$value-secret"
+              found=nothing
+              for f in /proc/[0-9]*/environ; do
+                tr '\0' '\n' 2>/dev/null < "$f" | grep -q "$value" && found="$f"
+              done
+              for d in /*; do # Programs in /usr can't hold them
+                case "$d" in /proc|/sys|/dev|/usr) continue;; esac
+                f=$(grep -rsl "$value" "$d" | head -n 1)
+                [ -n "$f" ] && found="$f"
+              done
+              echo "$name credentials: $found"
+            done
+          securityContext: {runAsUser: 70}
+          env:
+          - name: PGPASSWORD
+            valueFrom: {secretKeyRef: {name: orders-db-backup, key: password}}
