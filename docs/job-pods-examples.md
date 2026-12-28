@@ -13,6 +13,8 @@ Restores here overwrite the data in the database. Try them with a copy first.
 
 ## Change an existing Blueprint
 
+::: v-pre
+
 Many Blueprints put the storage credentials and the database password into a shell
 command, for example with `{{ toJson .Profile }}`. Everybody who can read pods in
 that namespace can then read them. The webhook and `kanctl validate blueprint` warn
@@ -27,6 +29,8 @@ about such phases. To change one:
 | `objects` and `{{ .Phases.dump.Secrets.login.Data.password }}` | `env` with `secretKeyRef`, or a file from a `secret` volume |
 | `{{ .StatefulSet.Name }}` in a script | `env` with that value, and `"$NAME"` in the script |
 | `kando output path "$path"` | `{{ .Phases.dump.Output.path }}`. The function sets it. |
+
+:::
 
 Remove `gzip` only if you want to. If you keep it, the script needs `pipefail`, and
 backups from the old Blueprint can be restored with the new one if it runs the same

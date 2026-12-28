@@ -301,7 +301,7 @@ aren't allowed. Restore and delete need only `kopia.snapshot`.
 
 ### Rules for commands and fields
 
-- `command` and `args` can't have `{{ }}` templates. Pass values with `env`
+- `command` and `args` can't have templates in double braces. Pass values with `env`
   instead. Then they can't change the command.
 - `$(NAME)` isn't filled in. A script can read `"$NAME"`.
 - References to Secrets and ConfigMaps always mean the namespace of the app.
