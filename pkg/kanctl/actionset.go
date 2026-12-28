@@ -59,6 +59,7 @@ const (
 	labelsFlagName           = "labels"
 	podAnnotationsFlagName   = "podannotations"
 	podLabelsFlagName        = "podlabels"
+	jobNamespaceFlagName     = "job-namespace"
 )
 
 var (
@@ -81,6 +82,7 @@ type PerformParams struct {
 	Labels         map[string]string
 	PodLabels      map[string]string
 	PodAnnotations map[string]string
+	JobNamespace   string
 }
 
 func newActionSetCmd() *cobra.Command {
@@ -112,6 +114,7 @@ func newActionSetCmd() *cobra.Command {
 	cmd.Flags().String(labelsFlagName, "", "Labels that should be added to the created actionset, space chars would be trimmed automatically. Multiple labels can be separate by comma(,) (eg: --labels key=value,foo=bar)")
 	cmd.Flags().StringToString(podAnnotationsFlagName, nil, "This flag can be used to configure annotations of the pods that are created by Kanister functions that are run by this ActionSet. (eg. --podannotations=key1=value1,key2=value2)")
 	cmd.Flags().StringToString(podLabelsFlagName, nil, "This flag can be used to configure labels of the pods that are created by Kanister functions that are run by this ActionSet. (eg: --podlabels=key1=value1,key2=value2)")
+	cmd.Flags().String(jobNamespaceFlagName, "", "namespace for the pods of functions such as StreamBackup, which is either the backup namespace or the one of the object (optional. with --from, it is the one of the parent by default)")
 	return cmd
 }
 
@@ -184,6 +187,7 @@ func newActionSet(params *PerformParams) (*crv1alpha1.ActionSet, error) {
 			Options:        params.Options,
 			PodAnnotations: params.PodAnnotations,
 			PodLabels:      params.PodLabels,
+			JobNamespace:   params.JobNamespace,
 		})
 	}
 
@@ -225,8 +229,12 @@ func ChildActionSet(parent *crv1alpha1.ActionSet, params *PerformParams) (*crv1a
 			Options:        mergeOptions(params.Options, parent.Spec.Actions[aidx].Options),
 			PodAnnotations: params.PodAnnotations,
 			PodLabels:      params.PodLabels,
+			JobNamespace:   parent.Spec.Actions[aidx].JobNamespace,
 		}
 		// Apply overrides
+		if params.JobNamespace != "" {
+			as.JobNamespace = params.JobNamespace
+		}
 		if params.ActionName != "" {
 			as.Name = params.ActionName
 		}
@@ -336,6 +344,7 @@ func extractPerformParams(cmd *cobra.Command, args []string, cli kubernetes.Inte
 
 	podAnnotations, _ := cmd.Flags().GetStringToString(podAnnotationsFlagName)
 	podLabels, _ := cmd.Flags().GetStringToString(podLabelsFlagName)
+	jobNamespace, _ := cmd.Flags().GetString(jobNamespaceFlagName)
 
 	err = validate.ValidateAnnotations(podAnnotations)
 	if err != nil {
@@ -362,6 +371,7 @@ func extractPerformParams(cmd *cobra.Command, args []string, cli kubernetes.Inte
 		Labels:         ls,
 		PodAnnotations: podAnnotations,
 		PodLabels:      podLabels,
+		JobNamespace:   jobNamespace,
 	}, nil
 }
 

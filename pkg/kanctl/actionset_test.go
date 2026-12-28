@@ -181,3 +181,28 @@ func (k *KanctlTestSuite) TestParseLabels(c *check.C) {
 		c.Assert(op, check.DeepEquals, tc.expectedLabels)
 	}
 }
+
+func (k *KanctlTestSuite) TestJobNamespace(c *check.C) {
+	object := crv1alpha1.ObjectReference{Kind: "StatefulSet", Name: "orders", Namespace: "orders"}
+	parent, err := newActionSet(&PerformParams{ActionName: "backup", Blueprint: "a", Objects: []crv1alpha1.ObjectReference{object}, JobNamespace: "orders"})
+	c.Assert(err, check.IsNil)
+	c.Assert(parent.Spec.Actions[0].JobNamespace, check.Equals, "orders")
+	parent.Status = &crv1alpha1.ActionSetStatus{
+		State:   crv1alpha1.StateComplete,
+		Actions: []crv1alpha1.ActionStatus{{Name: "backup", Blueprint: "a", Object: object}},
+	}
+	for flag, want := range map[string]string{
+		"":        "orders", // The restore runs where the backup ran.
+		"backups": "backups",
+	} {
+		cmd := newActionSetCmd()
+		c.Assert(cmd.ParseFlags([]string{"--action=restore", "--from=backup", "--job-namespace=" + flag}), check.IsNil)
+		cmd.Flags().String(namespaceFlagName, "kanister", "")
+		params, err := extractPerformParams(cmd, nil, nil, nil)
+		c.Assert(err, check.IsNil)
+		child, err := ChildActionSet(parent, params)
+		c.Assert(err, check.IsNil)
+		c.Assert(child.Spec.Actions, check.HasLen, 1)
+		c.Assert(child.Spec.Actions[0].JobNamespace, check.Equals, want)
+	}
+}

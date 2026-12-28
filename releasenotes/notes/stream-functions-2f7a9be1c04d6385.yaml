@@ -7,6 +7,7 @@ features:
   - |
     Added ``jobNamespace`` to the actions of an ActionSet, and ``run`` to the status
     of a phase. ``run`` shows the pod, the path of the backup and a reason code.
+    ``kanctl create actionset`` has the flag ``--job-namespace``.
   - |
     Added the ``jobPods`` values to the Helm chart, for the namespace, limits and
     defaults of these pods.

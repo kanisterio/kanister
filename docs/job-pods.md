@@ -143,6 +143,9 @@ spec:
 Everybody who can read Secrets or create pods in that namespace can then get the
 storage credentials of the job. Use credentials that work only for this app.
 
+`kanctl create actionset` has the flag `--job-namespace` for this. An ActionSet that it
+creates `--from` another one runs in the same namespace as that one.
+
 The controller needs more access for this:
 
 ```bash
@@ -389,11 +392,11 @@ actions:
     outputArtifacts:
       files:
         keyValue:
-          repositoryPath: "{{ .Phases.copy.Output.repositoryPath }}"
-        kopiaSnapshot: "{{ .Phases.copy.Output.kopiaSnapshot }}"
+          repositoryPath: "{{ .Phases.save.Output.repositoryPath }}"
+        kopiaSnapshot: "{{ .Phases.save.Output.kopiaSnapshot }}"
     phases:
     - func: BackupVolume
-      name: copy
+      name: save
       args:
         volumeClaim: orders-uploads
         snapshotClass: csi-snapshots
@@ -406,7 +409,7 @@ actions:
     inputArtifactNames: [files]
     phases:
     - func: RestoreVolume
-      name: copy
+      name: load
       args:
         volumeClaim: orders-uploads-restored
         storageClass: fast

@@ -62,6 +62,7 @@ Flags:
   -d, --deployment strings          deployment for the action set, comma separated namespace/name pairs (eg: --deployment namespace1/name1,namespace2/name2)
   -f, --from string                 specify name of the action set
   -h, --help                        help for actionset
+      --job-namespace string        namespace for the pods of functions such as StreamBackup, which is either the backup namespace or the one of the object (optional. with --from, it is the one of the parent by default)
   -k, --kind string                 resource kind to apply selector on. Used along with the selector specified using --selector/-l (default "all")
   -T, --namespacetargets strings    namespaces for the action set, comma separated list of namespaces (eg: --namespacetargets namespace1,namespace2)
   -O, --objects strings             objects for the action set, comma separated list of object references (eg: --objects group/version/resource/namespace1/name1,group/version/resource/namespace2/name2)
