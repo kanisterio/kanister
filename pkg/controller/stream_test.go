@@ -234,6 +234,9 @@ func (s *StreamSuite) failed(c *check.C, name string, reason jobpod.Reason, mess
 	run := as.Status.Actions[0].Phases[0].Run
 	c.Assert(run, check.NotNil, comment)
 	c.Assert(run.Reason, check.Equals, string(reason), comment)
+	if !s.canClean {
+		message += `(\. Data may be left at .* and has to be removed)?`
+	}
 	c.Assert(as.Status.Error.Message, check.Matches, string(reason)+": "+message)
 	c.Assert(strings.Contains(as.Status.Error.Message, "secret-output"), check.Equals, false)
 	s.checkClean(c, *run, 1)
