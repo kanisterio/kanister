@@ -17,13 +17,13 @@
 package location
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/kanisterio/errkit"
 
@@ -48,11 +48,6 @@ const (
 	// controller (see K10-38332). The worker pod holds no Azure identity of its
 	// own and relies entirely on this injected token.
 	AzureSASTokenFileEnv = "AZURE_SAS_TOKEN_FILE"
-
-	// buffSize is the maximum size of an object that can be Put to Azure container in a single request
-	// https://github.com/kastenhq/stow/blob/v0.2.6-kasten/azure/container.go#L14
-	buffSize      = 256 * 1024 * 1024
-	buffSizeLimit = 1 * 1024 * 1024 * 1024
 )
 
 // Write pipes data from `in` into the location specified by `profile` and `suffix`.
@@ -61,10 +56,7 @@ func Write(ctx context.Context, in io.Reader, profile param.Profile, suffix stri
 	if err != nil {
 		return err
 	}
-	path := filepath.Join(
-		profile.Location.Prefix,
-		suffix,
-	)
+	path := ObjectName(profile.Location, suffix)
 	return writeData(ctx, osType, profile, in, path)
 }
 
@@ -74,10 +66,7 @@ func Read(ctx context.Context, out io.Writer, profile param.Profile, suffix stri
 	if err != nil {
 		return err
 	}
-	path := filepath.Join(
-		profile.Location.Prefix,
-		suffix,
-	)
+	path := ObjectName(profile.Location, suffix)
 	return readData(ctx, osType, profile, out, path)
 }
 
@@ -87,10 +76,7 @@ func Delete(ctx context.Context, profile param.Profile, suffix string) error {
 	if err != nil {
 		return err
 	}
-	path := filepath.Join(
-		profile.Location.Prefix,
-		suffix,
-	)
+	path := ObjectName(profile.Location, suffix)
 	return deleteData(ctx, osType, profile, path)
 }
 
@@ -104,67 +90,27 @@ func readData(ctx context.Context, pType objectstore.ProviderType, profile param
 	if err != nil {
 		return err
 	}
-	if _, err := io.Copy(out, r); err != nil {
-		return err
-	}
-	return nil
+	defer r.Close() //nolint:errcheck
+	_, err = io.Copy(out, r)
+	return err
 }
 
+// writeData uploads in as it arrives. It doesn't use objectstore.Bucket, which
+// holds a whole S3 object in memory, and stores a slow stream in Azure as blocks
+// so small that large backups run out of them.
 func writeData(ctx context.Context, pType objectstore.ProviderType, profile param.Profile, in io.Reader, path string) error {
-	var input io.Reader
-	var size int64
-	bucket, err := getBucket(ctx, pType, profile)
+	pc, secret, err := providerConfigAndSecret(ctx, pType, profile)
 	if err != nil {
 		return err
 	}
-
-	var r io.Reader
-	var n int64
-	if pType == objectstore.ProviderTypeAzure {
-		// Switch to multipart upload based on data size
-		r, n, err = readerSize(in, buffSize)
-		if err != nil {
-			return err
-		}
-
-		input = r
-		size = int64(n)
-	} else {
-		input = in
-		size = 0
+	streamer, err := objectstore.NewStreamer(ctx, pc, profile.Location.Bucket, objectstore.StaticSecret(secret))
+	if err != nil {
+		return err
 	}
-
-	if err := bucket.Put(ctx, path, input, size, nil); err != nil {
+	if _, err := streamer.Upload(ctx, path, in); err != nil {
 		return errkit.Wrap(err, fmt.Sprintf("failed to write contents to bucket '%s'", profile.Location.Bucket))
 	}
-
 	return nil
-}
-
-// readerSize checks if data size is greater than buffSize i.e the max size of an object that can be Put to Azure container in a single request
-// If size >= buffSize, return buffer size to enable multipart upload, otherwise return 0 buffersize.
-func readerSize(in io.Reader, buffSize int64) (io.Reader, int64, error) {
-	var n int64
-	var err error
-	var r io.Reader
-
-	// Read first buffSize bytes into buffer
-	buf := make([]byte, buffSize)
-	m, err := in.Read(buf)
-	if err != nil && err != io.EOF {
-		return nil, 0, err
-	}
-
-	// If first buffSize bytes are read successfully, that means the data size >= buffSize
-	if int64(m) == buffSize {
-		r = io.MultiReader(bytes.NewReader(buf), in)
-		n = buffSizeLimit
-	} else {
-		buf = buf[:m]
-		r = bytes.NewReader(buf)
-	}
-
-	return r, n, nil
 }
 
 func deleteData(ctx context.Context, pType objectstore.ProviderType, profile param.Profile, path string) error {
@@ -188,16 +134,60 @@ func getProviderType(lType crv1alpha1.LocationType) (objectstore.ProviderType, e
 	}
 }
 
-func getBucket(ctx context.Context, pType objectstore.ProviderType, profile param.Profile) (objectstore.Bucket, error) {
-	pc := objectstore.ProviderConfig{
+// ProviderConfig returns the settings of the object store of a location.
+func ProviderConfig(location crv1alpha1.Location, skipSSLVerify bool) (objectstore.ProviderConfig, error) {
+	pType, err := getProviderType(location.Type)
+	if err != nil {
+		return objectstore.ProviderConfig{}, err
+	}
+	return objectstore.ProviderConfig{
 		Type:          pType,
-		Endpoint:      profile.Location.Endpoint,
-		Region:        profile.Location.Region,
-		SkipSSLVerify: profile.SkipSSLVerify,
+		Endpoint:      location.Endpoint,
+		Region:        location.Region,
+		SkipSSLVerify: skipSSLVerify,
+	}, nil
+}
+
+// ObjectName returns the full name of an object, given its path below the prefix
+// of the location.
+func ObjectName(location crv1alpha1.Location, path string) string {
+	return filepath.Join(location.Prefix, path)
+}
+
+// Secret returns the credentials of a Profile. If they stop working at some time,
+// that is returned too, otherwise the zero time.
+func Secret(ctx context.Context, profile param.Profile) (*objectstore.Secret, time.Time, error) {
+	pType, err := getProviderType(profile.Location.Type)
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	return osSecret(ctx, pType, profile.Credential, profile.Location.Region)
+}
+
+// DeleteObject deletes exactly one object. Delete, in contrast, deletes every
+// object whose name starts with the suffix.
+func DeleteObject(ctx context.Context, profile param.Profile, secret *objectstore.Secret, suffix string) error {
+	pc, err := ProviderConfig(profile.Location, profile.SkipSSLVerify)
+	if err != nil {
+		return err
+	}
+	streamer, err := objectstore.NewStreamer(ctx, pc, profile.Location.Bucket, objectstore.StaticSecret(secret))
+	if err != nil {
+		return err
+	}
+	return streamer.Remove(ctx, ObjectName(profile.Location, suffix))
+}
+
+// providerConfigAndSecret converts a Profile to the settings and credentials that
+// the objectstore package takes.
+func providerConfigAndSecret(ctx context.Context, pType objectstore.ProviderType, profile param.Profile) (objectstore.ProviderConfig, *objectstore.Secret, error) {
+	pc, err := ProviderConfig(profile.Location, profile.SkipSSLVerify)
+	if err != nil {
+		return pc, nil, err
 	}
 	secret, err := getOSSecret(ctx, pType, profile.Credential, profile.Location.Region)
 	if err != nil {
-		return nil, err
+		return pc, nil, err
 	}
 	// Azure workload (federated) identity has no storage key. The controller
 	// mints a short-lived, container-scoped user-delegation SAS and projects it
@@ -205,9 +195,17 @@ func getBucket(ctx context.Context, pType objectstore.ProviderType, profile para
 	if pType == objectstore.ProviderTypeAzure && secret.Azure != nil && secret.Azure.FederatedIdentity {
 		sasToken, err := azureSASTokenFromFile()
 		if err != nil {
-			return nil, err
+			return pc, nil, err
 		}
 		secret.Azure.SASToken = sasToken
+	}
+	return pc, secret, nil
+}
+
+func getBucket(ctx context.Context, pType objectstore.ProviderType, profile param.Profile) (objectstore.Bucket, error) {
+	pc, secret, err := providerConfigAndSecret(ctx, pType, profile)
+	if err != nil {
+		return nil, err
 	}
 	provider, err := objectstore.NewProvider(ctx, pc, secret)
 	if err != nil {
@@ -237,6 +235,11 @@ func azureSASTokenFromFile() (string, error) {
 }
 
 func getOSSecret(ctx context.Context, pType objectstore.ProviderType, cred param.Credential, region string) (*objectstore.Secret, error) {
+	secret, _, err := osSecret(ctx, pType, cred, region)
+	return secret, err
+}
+
+func osSecret(ctx context.Context, pType objectstore.ProviderType, cred param.Credential, region string) (*objectstore.Secret, time.Time, error) {
 	secret := &objectstore.Secret{}
 	switch pType {
 	case objectstore.ProviderTypeS3:
@@ -248,11 +251,12 @@ func getOSSecret(ctx context.Context, pType objectstore.ProviderType, cred param
 			ServiceKey: cred.KeyPair.Secret,
 		}
 	case objectstore.ProviderTypeAzure:
-		return getAzureSecret(cred)
+		secret, err := getAzureSecret(cred)
+		return secret, time.Time{}, err
 	default:
-		return nil, errkit.New(fmt.Sprintf("unknown or unsupported provider type '%s'", pType))
+		return nil, time.Time{}, errkit.New(fmt.Sprintf("unknown or unsupported provider type '%s'", pType))
 	}
-	return secret, nil
+	return secret, time.Time{}, nil
 }
 
 func getAzureSecret(cred param.Credential) (*objectstore.Secret, error) {
@@ -276,7 +280,7 @@ func getAzureSecret(cred param.Credential) (*objectstore.Secret, error) {
 	return os, nil
 }
 
-func getAWSSecret(ctx context.Context, cred param.Credential, region string) (*objectstore.Secret, error) {
+func getAWSSecret(ctx context.Context, cred param.Credential, region string) (*objectstore.Secret, time.Time, error) {
 	os := &objectstore.Secret{
 		Type: objectstore.SecretTypeAwsAccessKey,
 	}
@@ -286,19 +290,19 @@ func getAWSSecret(ctx context.Context, cred param.Credential, region string) (*o
 			AccessKeyID:     cred.KeyPair.ID,
 			SecretAccessKey: cred.KeyPair.Secret,
 		}
-		return os, nil
+		return os, time.Time{}, nil
 	case param.CredentialTypeSecret:
 		creds, err := secrets.ExtractAWSCredentials(ctx, cred.Secret, aws.AssumeRoleDurationDefault, region)
 		if err != nil {
-			return nil, err
+			return nil, time.Time{}, err
 		}
 		os.Aws = &objectstore.SecretAws{
 			AccessKeyID:     creds.AccessKeyID,
 			SecretAccessKey: creds.SecretAccessKey,
 			SessionToken:    creds.SessionToken,
 		}
-		return os, nil
+		return os, creds.Expires, nil
 	default:
-		return nil, errkit.New(fmt.Sprintf("Unsupported type '%s' for credential", cred.Type))
+		return nil, time.Time{}, errkit.New(fmt.Sprintf("Unsupported type '%s' for credential", cred.Type))
 	}
 }

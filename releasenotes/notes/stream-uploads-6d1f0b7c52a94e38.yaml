@@ -1,0 +1,13 @@
+---
+fixes:
+  - |
+    ``kando location push`` no longer holds a whole backup in memory when it
+    uploads to S3-compatible storage. Data piped to Azure Blob Storage is no
+    longer cut off after the first read, and large piped backups no longer run
+    out of blocks. If the source of an upload fails, no object is created.
+features:
+  - |
+    Added a small ``ghcr.io/kanisterio/kando`` image for amd64 and arm64, and a
+    static ``kando-pipe`` program. They connect a backup command in any image to
+    kando over a local socket, for the new StreamBackup and StreamRestore
+    functions.

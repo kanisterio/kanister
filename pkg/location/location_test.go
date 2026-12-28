@@ -53,6 +53,8 @@ type LocationSuite struct {
 const (
 	testBucketName = "kio-store-tests"
 	testRegionS3   = "us-west-2"
+	// buffSize is larger than several parts of a multipart upload.
+	buffSize = 256 * 1024 * 1024
 )
 
 var _ = check.Suite(&LocationSuite{osType: objectstore.ProviderTypeS3, region: testRegionS3})
@@ -159,11 +161,11 @@ func (s *LocationSuite) TestAzMultipartUpload(c *check.C) {
 	ctx := context.Background()
 	for _, fileSize := range []int64{
 		0,                 // empty file
-		100 * 1024 * 1024, // 100M ie < buffSize
+		100 * 1024 * 1024, // 100M
 		buffSize - 1,
 		buffSize,
 		buffSize + 1,
-		300 * 1024 * 1024, // 300M ie > buffSize
+		300 * 1024 * 1024, // 300M
 	} {
 		_, err := f.Seek(0, io.SeekStart)
 		c.Assert(err, check.IsNil)
@@ -177,39 +179,6 @@ func (s *LocationSuite) TestAzMultipartUpload(c *check.C) {
 		err = readData(ctx, s.osType, s.profile, buf, s.testMultipartPath)
 		c.Check(err, check.IsNil)
 		c.Check(int64(buf.Len()), check.Equals, fileSize)
-	}
-}
-
-func (s *LocationSuite) TestReaderSize(c *check.C) {
-	for _, tc := range []struct {
-		input        string
-		buffSize     int64
-		expectedSize int64
-	}{
-		{
-			input:        "dummy-string-1",
-			buffSize:     4,
-			expectedSize: 1073741824, // buffSizeLimit       = 1 * 1024 * 1024 * 1024
-		},
-		{
-			input:        "dummy-string-1",
-			buffSize:     14,
-			expectedSize: 1073741824,
-		},
-		{
-			input:        "dummy-string-1",
-			buffSize:     44,
-			expectedSize: 0,
-		},
-		{
-			input:        "",
-			buffSize:     4,
-			expectedSize: 0,
-		},
-	} {
-		_, size, err := readerSize(bytes.NewBufferString(tc.input), tc.buffSize)
-		c.Assert(err, check.IsNil)
-		c.Assert(size, check.Equals, tc.expectedSize)
 	}
 }
 
