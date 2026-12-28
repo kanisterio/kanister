@@ -101,13 +101,7 @@ It's recommended to use conventional commits when strarting a PR, but follow-up 
 
 ### Release notes
 
-If submitted change fixes a bug, introduces a new feature or breaking change, contributor should add a release note.
-Kanister is using the [reno](https://docs.openstack.org/reno/latest/) tool to track release notes.
-
-Release note can be added with `make reno-new note=<note_name>` command, which will create a note file.
-Contributor should edit and commit the note file.
-
-GitHub also generates a list of merged PRs from their titles and labels, which is published below the reno notes.
+Release notes are generated from the titles and labels of merged PRs.
 Write the PR title so that it makes sense to someone who is deciding whether to upgrade.
 Maintainers add the labels during review.
 

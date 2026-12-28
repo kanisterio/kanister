@@ -1,3 +1,0 @@
----
-features:
-  - Added template support for the ``timeout`` argument of the ``WaitV2`` function https://github.com/kanisterio/kanister/pull/4185
