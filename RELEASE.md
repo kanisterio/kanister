@@ -5,7 +5,10 @@ Release process:
 - Verify the release version by looking at the [releases page](https://github.com/kanisterio/kanister/releases) on the Kanister repo.
 - Trigger the [pre-release](#pre-release-workflow) workflow with the desired version number (e.g. bump the minor version portion 0.106.0 -> 0.107.0), which will result in a PR getting created in Kanister repo
 - Review and validate created PR that it doesn't have any unintended changes
-- Review the [release notes](#release-notes) preview in the PR description, and correct PR titles and labels where needed
+- Make sure to validate that all merged PRs in the release have [release notes](#release-notes)
+	- Make sure that CHANGELOG.md and CHANGELOG_CURRENT.md contain release notes for the release version
+	- Review the preview of the GitHub generated notes in the PR description, and correct PR titles and labels where needed
+	- **NOTE** While we establish the new process of release notes, it may be required to add notes in pre-release step by committing them into pre-release branch
 - Approve and merge the pre-release PR (it will be merged by `kueue` when approved)
 - Merging of pre-release PR will trigger the `release.yaml` pipeline, which will create a github release and publish the images
 - The Kanister release job will publish a new tag, update documentation, build all the docker images, and push them to the [ghcr.io](https://github.com/orgs/kanisterio/packages) registry
@@ -23,7 +26,18 @@ This will result in creating a PR with a version bump, like https://github.com/k
 
 This PR would update the older Kanister version reference in various files.
 
-The PR description contains a preview of the [release notes](#release-notes).
+Pre-release PR should contain updates to CHANGELOG.md and CHANGELOG_CURRENT.md, which will be auto-generated
+on workflow run.
+
+**IMPORTANT** Reviewer of the pre-release PR should check if there are changelog items (release notes) for merged PRs and may add them in the pre-release PR if necessary.
+
+After adding release notes, CHANGELOG.md and CHANGELOG_CURRENT.md should be re-generated using:
+```
+make reno-report VERSION=<pre-release-verstion>
+```
+And then committed to the pre-release branch.
+
+**IMPORTANT** Reno scans commits to detect release notes. Only committed release notes will be added to the CHANGELOG files.
 
 ### Release workflow
 
@@ -36,18 +50,25 @@ Release workflow also builds and publishes docs and helm chart index into GH pag
 
 ### Release notes
 
-GitHub generates the release notes from the titles and labels of the PRs merged since the previous release.
-See [the review guide](CODE_REVIEW.md#release-notes) for the labels and the section each one maps to.
+When working on pre-release PR the person doing the release should check that merged PRs have release notes when necessary.
 
-Before approving the pre-release PR, the person doing the release should check the preview in its description:
+It can be checked by running a diff with previous release and looking at the PR commits:
 
-- Every PR that matters to users has a clear title and is in the right section.
-- Every publicly known vulnerability in Kanister that the release fixes is listed under Security Fixes, with its CVE or GHSA ID.
-  Compare the list with the [security advisories](https://github.com/kanisterio/kanister/security/advisories).
+```
+git log 0.106.0..HEAD --invert-grep --grep='deps' --grep='docs' --grep='build' | grep -oh '^.*\(#[0-9]*\)'
+```
 
-To correct the notes, edit the title or labels of the merged PR. The notes are generated again when the release is published, so the pre-release PR doesn't need to change.
+And verifying that PRs have release notes.
 
-To use hand-written notes in a manual release instead, set `CHANGELOG_FILE` when running `make gorelease`.
+This is a bit tedious, but should be less of an issue as we establish a process of adding release notes.
+
+GitHub also generates notes from the titles and labels of the PRs merged since the previous release, and they are published below the reno notes.
+See [the review guide](CODE_REVIEW.md#generated-notes) for the labels and the section each one maps to.
+The pre-release PR description contains a preview. To correct it, edit the title or labels of the merged PR. The notes are generated again when the release is published.
+
+Every publicly known vulnerability in Kanister that the release fixes must be named in the release notes, with its CVE or GHSA ID.
+Compare the notes with the [security advisories](https://github.com/kanisterio/kanister/security/advisories).
+
 
 ## Handling Failures
 
@@ -81,6 +102,7 @@ $ export PREV_TAG="0.42.0"
 $ export RELEASE_TAG="0.43.0"
 $ git checkout -b "kan-docs-${RELEASE_TAG}"
 $ ./build/bump_version.sh "${PREV_TAG}" "${RELEASE_TAG}"
+$ make reno-report VERSION="${RELEASE_TAG}"
 $ git add -A
 $ git commit -m"pre-release: Update version to ${RELEASE_TAG}"
 $ git push origin kan-docs-${RELEASE_TAG}
@@ -116,7 +138,7 @@ $ make package-helm VERSION=${RELEASE_TAG}
 4. Release binaries and docker images
 
 ```
-$ make gorelease GORELEASE_PARAMS='--draft'
+$ make gorelease CHANGELOG_FILE=./CHANGELOG.md GORELEASE_PARAMS='--draft'
 ```
 
 5. Update and release docs and helms charts

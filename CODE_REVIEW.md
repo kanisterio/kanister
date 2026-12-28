@@ -15,7 +15,10 @@ Pull request process is described in [contributing guide](./CONTRIBUTING.md#subm
     - Reviewer should request changes from contributor to add tests
 - If change in the PR needs documentation
     - Reviewer should request new docs or update to existing docs
-- PR title and labels are ready for the [release notes](#release-notes)
+- If PR introduces breaking changes, fixes a bug or adds a new feature, there should be a [release note](#release-notes)
+    - Reviewer may request changes from the contributor to add a release note
+    - Reviewer may add a release note by themself in order to unblock the merge process
+- PR title and labels are ready for the [generated notes](#generated-notes)
     - Reviewer should add the label that matches the change
     - Reviewer may edit the title to make it clear to users
 - The copyright year and author header is up to date with the [boilerplace header](/build/boilerplate.go.txt)
@@ -40,7 +43,41 @@ For PRs from community members, the reviewer should add the `kueue` label.
 
 ## Release notes
 
-GitHub generates the release notes from the titles and labels of merged PRs.
+Kanister is using the [reno](https://docs.openstack.org/reno/latest/) tool to generate changelogs from release note files.
+
+To add release note one could run:
+
+```
+make reno-new note=<note_name>
+```
+
+Note name should be a short description of a change.
+
+File format is described in [reno docs](https://docs.openstack.org/reno/latest/user/usage.html#editing-a-release-note)
+
+Typical examples would be:
+
+```
+---
+features:
+  - Added new functionality doing X
+```
+
+Or:
+
+```
+---
+fixes:
+  - Fixed bug with pod output format
+upgrade:
+  - Make sure custom blueprints follow pod output format spec
+```
+
+See [release notes](./releasenotes/README.md) for more info.
+
+### Generated notes
+
+GitHub generates a list of changes from the titles and labels of merged PRs. It is published below the reno notes in each release.
 A PR is listed under the first matching section, as configured in [release.yml](.github/release.yml):
 
 | Label | Section |
@@ -53,5 +90,5 @@ A PR is listed under the first matching section, as configured in [release.yml](
 
 PRs labelled `dependencies` are left out, unless they also have one of the labels above.
 
-If a PR fixes a publicly known vulnerability in Kanister, its title must include the CVE or GHSA ID.
-If the vulnerability is not public yet, leave the ID out and add it to the title once the advisory is published.
+If a PR fixes a publicly known vulnerability in Kanister, its title and its reno note must include the CVE or GHSA ID.
+If the vulnerability is not public yet, leave the ID out and add it once the advisory is published.

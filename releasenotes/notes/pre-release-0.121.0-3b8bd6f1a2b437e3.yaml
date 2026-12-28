@@ -1,0 +1,7 @@
+---
+features:
+  - Added support for conditional phase execution in ActionSets https://github.com/kanisterio/kanister/pull/4226
+fixes:
+  - Fixed logger settings to be synchronized with the logging configuration https://github.com/kanisterio/kanister/pull/4249
+  - Fixed the S3 region lookup in ``objectstore`` to honour the proxy and default timeouts when ``SkipSSLVerify`` is set https://github.com/kanisterio/kanister/pull/4271
+  - Fixed ``PostgresDB.Ping`` succeeding against the temporary init server of Bitnami images https://github.com/kanisterio/kanister/pull/4286
