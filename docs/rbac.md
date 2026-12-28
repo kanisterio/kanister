@@ -68,4 +68,5 @@ namespace.
 
 `StreamBackup` and `StreamRestore` don't need the `edit` `ClusterRole`. The admin
 of an app grants access to single Secrets and ConfigMaps instead. See
-[Job pods](job-pods).
+[Job pods](job-pods). `BackupVolume` and `RestoreVolume` need access to
+[volume claims and snapshots](job-pods#turn-file-backups-on), too.

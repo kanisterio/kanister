@@ -73,7 +73,9 @@ func (s *DirectSuite) location() *Location {
 }
 
 func (s *DirectSuite) open(c *check.C, options Options) (*Repository, error) {
-	options.Dir = c.MkDir()
+	if options.Dir == "" {
+		options.Dir = c.MkDir()
+	}
 	if options.Password == "" {
 		options.Password = "password"
 	}
@@ -284,7 +286,7 @@ func (s *DirectSuite) TestSnapshotsOfOthers(c *check.C) {
 		virtualfs.NewStaticDirectory("x", nil),
 		virtualfs.NewStaticDirectory("x", []fs.Entry{virtualfs.NewStaticDirectory(streamFile, nil)}),
 	} {
-		snap, err := r.save(ctx, "x", nil, root)
+		snap, err := r.save(ctx, "x", nil, root, nil)
 		c.Assert(err, check.IsNil)
 		_, err = r.OpenStream(ctx, snap.ID)
 		c.Assert(err, check.ErrorMatches, "The snapshot isn't one of a stream.*")

@@ -18,19 +18,25 @@ import (
 	"cmp"
 	"context"
 	"slices"
+	"strings"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 
 	crv1alpha1 "github.com/kanisterio/kanister/pkg/apis/cr/v1alpha1"
+	"github.com/kanisterio/kanister/pkg/field"
 	"github.com/kanisterio/kanister/pkg/kandojob"
 	"github.com/kanisterio/kanister/pkg/kube"
 	"github.com/kanisterio/kanister/pkg/location"
 	"github.com/kanisterio/kanister/pkg/log"
 )
+
+// maxKeptLog is how much of kando's log goes to the log of the controller.
+const maxKeptLog = 8 << 10
 
 // cleanup removes what a run leaves behind. A failed pod can be kept for its
 // logs, but never its Secrets.
@@ -42,7 +48,7 @@ func (r *run) cleanup(ctx context.Context, result *kandojob.Result, failure *Run
 	if r.podExists && !r.keepPod(failure) {
 		gone = r.deletePod(ctx)
 	}
-	partial := failure != nil && r.Operation == kandojob.OperationBackup && r.mayHaveData
+	partial := failure != nil && r.Operation.IsBackup() && r.mayHaveData
 	if partial && r.kopia == nil {
 		r.status.LeftBehind = !r.removePartial(ctx, result, gone)
 	}
@@ -63,12 +69,24 @@ func (r *run) cleanup(ctx context.Context, result *kandojob.Result, failure *Run
 }
 
 // keepPod returns whether the pod of a run is kept. Only a pod that has ended has
-// a log that is worth reading, and no longer uses the credentials.
+// a log that is worth reading, and no longer uses the credentials. A pod with a
+// temporary volume always goes, because Kubernetes keeps a volume, and with it a
+// copy of the app's files, until no pod refers to it.
 func (r *run) keepPod(failure *RunError) bool {
-	if failure == nil || !r.ended {
+	if failure == nil || !r.ended || r.volume != nil {
 		return false
 	}
 	return r.settings.FailedPods.keepsAny()
+}
+
+// keepKandoLog copies the end of kando's log to the one of the controller, because
+// the pod is gone.
+func (r *run) keepKandoLog(ctx context.Context, failure *RunError) {
+	failure.Message = strings.ReplaceAll(failure.Message, seeKandoLog, seeControllerLog)
+	if text := r.lastLog; len(text) > 0 {
+		text = text[max(0, len(text)-maxKeptLog):]
+		log.Info().WithContext(ctx).Print("The end of the log of a failed job", field.M{"KandoLog": string(text)})
+	}
 }
 
 func (s FailedPodSettings) keepsAny() bool {
@@ -138,7 +156,24 @@ func deleteSecret(ctx context.Context, cli kubernetes.Interface, namespace, name
 
 // CleanupInterrupted deletes the pod and the Secrets of a run whose controller
 // stopped.
-func CleanupInterrupted(ctx context.Context, cli kubernetes.Interface, run crv1alpha1.PhaseRun) error {
+//
+// It also deletes the temporary snapshots and volumes. The namespace of the app is
+// needed to find them.
+func CleanupInterrupted(ctx context.Context, cli kubernetes.Interface, dyn dynamic.Interface, run crv1alpha1.PhaseRun, app string) error {
+	if err := cleanupInterruptedPod(ctx, cli, run); err != nil {
+		return err
+	}
+	if operation := kandojob.Operation(run.Operation); usesVolume(operation) {
+		t := &temporaryVolumes{
+			cli: cli, dyn: dyn, poll: defaultPollInterval,
+			job: run.PodName, namespace: run.Namespace, app: app, operation: operation,
+		}
+		return t.remove(ctx)
+	}
+	return nil
+}
+
+func cleanupInterruptedPod(ctx context.Context, cli kubernetes.Interface, run crv1alpha1.PhaseRun) error {
 	pod, err := cli.CoreV1().Pods(run.Namespace).Get(ctx, run.PodName, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
 		// The Secrets belong to the pod, so Kubernetes deletes them.

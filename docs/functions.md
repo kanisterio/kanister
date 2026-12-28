@@ -302,6 +302,49 @@ StreamDelete deletes a Kopia snapshot of StreamBackup, in a pod that has only th
       passwordSecret: {name: orders-kopia, key: password}
 ```
 
+### BackupVolume
+
+BackupVolume saves the files on a volume of the app in a Kopia repository. It reads
+them from a snapshot, so the app keeps running. An admin has to
+[turn it on](job-pods#turn-file-backups-on).
+
+  | Argument       | Required | Type              | Description |
+  | -------------- | :------: | ----------------- | ----------- |
+  | volumeClaim    | Yes      | string            | `PersistentVolumeClaim` to back up, in the namespace of the app |
+  | snapshotClass  | Yes      | string            | `VolumeSnapshotClass` with the deletion policy `Delete` |
+  | runAs          | Yes      | map               | `user` and `group` that own the files, as numbers |
+  | kopia          | No       | map               | `repositoryPath` and `passwordSecret` of the [Kopia repository](job-pods#store-backups-with-kopia). Leave it out only if the Profile is for a Kopia server. |
+  | timeout        | No       | string            | longest time that the pod can run, such as `2h` |
+  | kandoResources | No       | ResourceRequirements | resources of the container that reads the files |
+  | podLabels      | No       | map[string]string | extra labels of the pod |
+  | podAnnotations | No       | map[string]string | extra annotations of the pod |
+
+Outputs:
+
+  | Output | Type   | Description |
+  | ------ | ------ | ----------- |
+  | size   | int    | size of the files in bytes |
+  | repositoryPath | string | path of the repository |
+  | kopiaSnapshot | string | description of the snapshot |
+
+[Job pods](job-pods#back-up-and-restore-files) has an example.
+
+### RestoreVolume
+
+RestoreVolume writes the files of a BackupVolume to a new volume in the namespace of
+the app. The function StreamDelete deletes such a backup.
+
+  | Argument       | Required | Type              | Description |
+  | -------------- | :------: | ----------------- | ----------- |
+  | volumeClaim    | Yes      | string            | `PersistentVolumeClaim` to create. It must not exist yet. |
+  | size           | Yes      | string            | size of the new volume, such as `50Gi` |
+  | storageClass   | No       | string            | `StorageClass` of the new volume. The default is the one of the cluster. |
+  | runAs          | Yes      | map               | `user` and `group` that own the files, as numbers |
+  | kopia          | Yes      | map               | `repositoryPath`, `passwordSecret` and `snapshot`. For a Kopia server, only `snapshot`. |
+
+It also has the arguments `timeout`, `kandoResources`, `podLabels` and
+`podAnnotations` of BackupVolume. The only output is `size`.
+
 ### ScaleWorkload
 
 ScaleWorkload is used to scale up or scale down a Kubernetes workload.

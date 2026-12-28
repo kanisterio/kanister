@@ -134,10 +134,8 @@ func (f *streamFunc) Validate(args map[string]any) error {
 	if err := utils.CheckRequiredArgs(f.RequiredArgs(), args); err != nil {
 		return err
 	}
-	if t, ok := args[StreamTimeoutArg].(string); !ok || !jobpod.IsTemplate(t) {
-		if _, err := timeoutArg(args); err != nil {
-			return err
-		}
+	if err := validateTimeout(args); err != nil {
+		return err
 	}
 	if err := f.validateFormat(args); err != nil {
 		return err
@@ -188,9 +186,6 @@ func (f *streamFunc) ExecutionProgress() (crv1alpha1.PhaseProgress, error) {
 }
 
 func (f *streamFunc) Exec(ctx context.Context, tp param.TemplateParams, args map[string]any) (map[string]any, error) {
-	f.progressPercent = progress.StartedPercent
-	defer func() { f.progressPercent = progress.CompletedPercent }()
-
 	req := jobpod.Request{Spec: f.spec(args), Params: tp}
 	err := f.validateFormat(args)
 	if err != nil {
@@ -199,15 +194,27 @@ func (f *streamFunc) Exec(ctx context.Context, tp param.TemplateParams, args map
 	if err = OptArg(args, StreamPathArg, &req.Path, ""); err != nil {
 		return nil, err
 	}
+	return f.run(ctx, args, req)
+}
+
+// run adds the arguments that all functions have in common, and starts the job.
+func (f *streamFunc) run(ctx context.Context, args map[string]any, req jobpod.Request) (_ map[string]any, err error) {
+	f.progressPercent = progress.StartedPercent
+	defer func() { f.progressPercent = progress.CompletedPercent }()
 	if req.Timeout, err = timeoutArg(args); err != nil {
 		return nil, err
 	}
-	if req.PodLabels, req.PodAnnotations, err = podMetadata(tp, args); err != nil {
+	if req.PodLabels, req.PodAnnotations, err = podMetadata(req.Params, args); err != nil {
 		return nil, err
 	}
 	cli, err := kube.NewClient()
 	if err != nil {
 		return nil, errkit.Wrap(err, "Failed to create Kubernetes client")
+	}
+	if req.Volume != nil {
+		if req.Dynamic, err = kube.NewDynamicClient(); err != nil {
+			return nil, errkit.Wrap(err, "Failed to create Kubernetes client")
+		}
 	}
 	result, err := jobpod.Run(ctx, cli, req)
 	if err != nil {
@@ -222,7 +229,7 @@ func (f *streamFunc) output(req jobpod.Request, result *kandojob.Result) (map[st
 		return output, nil
 	}
 	output[StreamOutputSize] = result.Size
-	if f.operation == kandojob.OperationRestore {
+	if f.operation.IsRestore() {
 		return output, nil
 	}
 	if req.Kopia == nil {
@@ -257,6 +264,15 @@ func (f *streamFunc) spec(args map[string]any) jobpod.Spec {
 		KandoResources: args[StreamKandoResourcesArg],
 		Kopia:          kopiaArg,
 	}
+}
+
+// validateTimeout checks a timeout that can still be a template.
+func validateTimeout(args map[string]any) error {
+	if t, ok := args[StreamTimeoutArg].(string); ok && jobpod.IsTemplate(t) {
+		return nil
+	}
+	_, err := timeoutArg(args)
+	return err
 }
 
 // timeoutArg returns 0 if there is no timeout.

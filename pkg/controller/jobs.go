@@ -106,7 +106,7 @@ func (c *Controller) recordGoodBackup(run crv1alpha1.PhaseRun, appNamespace stri
 }
 
 func isGoodBackup(run crv1alpha1.PhaseRun) bool {
-	return run.Operation == string(kandojob.OperationBackup) && run.EndTime != nil && run.Reason == ""
+	return kandojob.Operation(run.Operation).IsBackup() && run.EndTime != nil && run.Reason == ""
 }
 
 // targetReference refers to the object of an action. The object itself is only
@@ -202,7 +202,7 @@ func (c *Controller) failInterrupted(ctx context.Context, as *crv1alpha1.ActionS
 				p.State = crv1alpha1.StateFailed
 				p.Run.EndTime = &end
 				p.Run.Reason = string(jobpod.ReasonControllerRestarted)
-				if p.Run.Operation == string(kandojob.OperationBackup) {
+				if kandojob.Operation(p.Run.Operation).IsBackup() {
 					// It can even be a complete backup.
 					p.Run.LeftBehind = true
 					paths = append(paths, p.Run.Path)
@@ -227,7 +227,7 @@ func (c *Controller) failInterrupted(ctx context.Context, as *crv1alpha1.ActionS
 	for _, i := range interrupted {
 		c.countRun(i.run, i.target.Namespace)
 		c.appEvent(ctx, i.run, targetReference(i.target, nil))
-		if err := jobpod.CleanupInterrupted(ctx, c.clientset, i.run); err != nil {
+		if err := jobpod.CleanupInterrupted(ctx, c.clientset, c.dynClient, i.run, i.target.Namespace); err != nil {
 			errs = append(errs, errkit.Wrap(err, "Failed to delete the job pod", "pod", i.run.PodName))
 		}
 	}

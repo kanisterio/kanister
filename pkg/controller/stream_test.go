@@ -155,7 +155,10 @@ func (s *StreamSuite) namespace(c *check.C, name string, labels map[string]strin
 
 func (s *StreamSuite) settings(c *check.C, more string) {
 	path := filepath.Join(c.MkDir(), "settings.yaml")
-	text := fmt.Sprintf("namespace: %s\nkando: {image: %q, imagePullPolicy: IfNotPresent}\n%s", s.backups, s.kando, more)
+	text := fmt.Sprintf("namespace: %s\n%s", s.backups, more)
+	if !strings.Contains(more, "kando:") {
+		text += fmt.Sprintf("\nkando: {image: %q, imagePullPolicy: IfNotPresent}", s.kando)
+	}
 	c.Assert(os.WriteFile(path, []byte(text), 0o600), check.IsNil)
 	c.Assert(os.Setenv(jobpod.SettingsFileEnv, path), check.IsNil)
 }

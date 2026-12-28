@@ -55,7 +55,7 @@ type SecretKey struct {
 
 // usesSnapshot says whether the operation needs an existing snapshot.
 func usesSnapshot(op kandojob.Operation) bool {
-	return op == kandojob.OperationRestore || op == kandojob.OperationDelete
+	return op.IsRestore() || op == kandojob.OperationDelete
 }
 
 // ValidateKopia checks the kopia argument of a Blueprint, in which values can
@@ -117,7 +117,7 @@ func (r *run) prepareKopia(name string) error {
 	}
 	r.passwordSecret = k.PasswordSecret
 	r.kopia = &kandojob.Kopia{Snapshot: id, Job: r.failedJob}
-	if r.Operation == kandojob.OperationBackup {
+	if r.Operation.IsBackup() {
 		r.kopia.Job = name
 		if as := r.Params.ActionSet; as != nil {
 			r.kopia.ActionSet = as.Namespace + "/" + as.Name

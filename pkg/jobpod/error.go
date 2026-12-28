@@ -47,6 +47,15 @@ const (
 	ReasonDownloadFailed Reason = "DownloadFailed"
 	// ReasonDeleteFailed means that a snapshot couldn't be deleted.
 	ReasonDeleteFailed Reason = "DeleteFailed"
+	// ReasonSnapshotFailed means that the app's volume has no usable snapshot.
+	ReasonSnapshotFailed Reason = "SnapshotFailed"
+	// ReasonVolumeNotReady means that a volume couldn't be created or handed over.
+	ReasonVolumeNotReady Reason = "VolumeNotReady"
+	// ReasonFilesUnreadable means that kando can't read all files of a volume.
+	ReasonFilesUnreadable Reason = "FilesUnreadable"
+	// ReasonFilesNotRestored means that kando can't write all files of a backup, or
+	// can't give them their owners.
+	ReasonFilesNotRestored Reason = "FilesNotRestored"
 	// ReasonKandoFailed means that the kando container crashed.
 	ReasonKandoFailed Reason = "KandoFailed"
 	// ReasonTimedOut means that the run took longer than its timeout.
@@ -66,7 +75,8 @@ func Reasons() []Reason {
 	return []Reason{
 		ReasonInputNotReadable, ReasonPodRejected, ReasonPodNotStarted, ReasonCommandFailed,
 		ReasonCommandOutOfMemory, ReasonNoDataSaved, ReasonUploadFailed, ReasonRepositoryUnavailable,
-		ReasonDownloadFailed, ReasonDeleteFailed, ReasonKandoFailed, ReasonTimedOut, ReasonPodLost,
+		ReasonDownloadFailed, ReasonDeleteFailed, ReasonSnapshotFailed, ReasonVolumeNotReady,
+		ReasonFilesUnreadable, ReasonFilesNotRestored, ReasonKandoFailed, ReasonTimedOut, ReasonPodLost,
 		ReasonControllerRestarted, ReasonCanceled, ReasonInternalError,
 	}
 }

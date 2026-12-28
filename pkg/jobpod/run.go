@@ -33,6 +33,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/rand"
 	"k8s.io/apimachinery/pkg/util/version"
+	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 
 	crv1alpha1 "github.com/kanisterio/kanister/pkg/apis/cr/v1alpha1"
@@ -90,6 +91,8 @@ type Request struct {
 	// PodLabels and PodAnnotations come from the Blueprint and the ActionSet.
 	PodLabels      map[string]string
 	PodAnnotations map[string]string
+	// Dynamic is only needed for the snapshots of volumes.
+	Dynamic dynamic.Interface
 }
 
 // mintSAS is a variable for tests.
@@ -110,6 +113,8 @@ type run struct {
 	poll       time.Duration
 	// kandoLog returns the log of the kando container.
 	kandoLog func(ctx context.Context, previous bool) ([]byte, error)
+	// lastLog is what kandoLog returned last.
+	lastLog []byte
 	// deletionLog replaces kandoLog for the pod of removeSnapshot in tests.
 	deletionLog func(ctx context.Context, previous bool) ([]byte, error)
 
@@ -117,6 +122,12 @@ type run struct {
 	kopia              *kandojob.Kopia
 	passwordSecret     *SecretKey
 	repositoryPassword string
+
+	// These are only set for the operations with a volume. volumesExist says that
+	// there can be temporary snapshots or volumes.
+	volume             *FileVolume
+	volumesExist       bool
+	snapshotErrorLimit time.Duration
 
 	pod         *corev1.Pod
 	inputs      *inputs
@@ -145,7 +156,7 @@ func Run(ctx context.Context, cli kubernetes.Interface, req Request) (*kandojob.
 }
 
 func newRun(cli kubernetes.Interface, req Request) *run {
-	r := &run{Request: req, cli: cli, poll: defaultPollInterval}
+	r := &run{Request: req, cli: cli, poll: defaultPollInterval, snapshotErrorLimit: snapshotErrorLimit}
 	r.kandoLog = func(ctx context.Context, previous bool) ([]byte, error) {
 		options := &corev1.PodLogOptions{Container: kandoContainer, Previous: previous}
 		return cli.CoreV1().Pods(r.pod.Namespace).GetLogs(r.pod.Name, options).DoRaw(ctx)
@@ -166,15 +177,23 @@ func (r *run) do(ctx context.Context) (*kandojob.Result, error) {
 	// Everything has to be cleaned up even if the ActionSet was deleted.
 	ctx = context.WithoutCancel(ctx)
 	r.cleanup(ctx, result, failure)
+	volumesLeft := !r.cleanupVolumes(ctx)
 	end := metav1.Now()
 	r.status.EndTime = &end
+	if failure != nil && r.volume != nil {
+		r.keepKandoLog(ctx, failure)
+	}
 	if failure != nil {
 		r.status.Reason, r.status.ExitCode = string(failure.Reason), failure.ExitCode
 		if r.status.LeftBehind {
-			failure.Message += fmt.Sprintf(". Data may be left at %s and has to be removed", r.Path)
+			failure.Message += fmt.Sprintf(". Data may be left at %s and has to be removed", r.status.Path)
+		}
+		if volumesLeft {
+			failure.Message += fmt.Sprintf(". Snapshots or volumes with the label %s=%s may be left and have to be removed", LabelJob, name)
 		}
 		log.Error().WithContext(ctx).WithError(failure.cause).Print("A job failed", field.M{"Reason": string(failure.Reason)})
 	}
+	r.status.LeftBehind = r.status.LeftBehind || volumesLeft
 	if err := Report(ctx, r.status); err != nil {
 		log.Error().WithContext(ctx).WithError(err).Print("The end of a job couldn't be recorded in the ActionSet")
 	}
@@ -194,7 +213,17 @@ func (r *run) attempt(ctx context.Context, name string) (*kandojob.Result, *RunE
 			return nil, fail(ReasonInternalError, err, "the run couldn't be recorded in the ActionSet")
 		}
 	}
-	return r.execute(ctx)
+	if r.volume != nil {
+		if failure := r.provideVolume(ctx); failure != nil {
+			return nil, failure
+		}
+	}
+	result, failure := r.execute(ctx)
+	if failure == nil && r.volume != nil {
+		// The files are complete, so this isn't interrupted.
+		failure = r.finishVolume(context.WithoutCancel(ctx))
+	}
+	return result, failure
 }
 
 // prepare does everything that can fail before a pod exists.
@@ -217,6 +246,9 @@ func (r *run) prepare(ctx context.Context, name string) *RunError {
 	}
 	if r.Params.Profile == nil {
 		return fail(ReasonPodRejected, nil, "the action needs a profile")
+	}
+	if err := r.prepareVolume(); err != nil {
+		return fail(ReasonPodRejected, err, "%s", err.Error())
 	}
 	if err := r.prepareLocation(name); err != nil {
 		return err
@@ -256,18 +288,21 @@ func (r *run) prepareLocation(name string) *RunError {
 		}
 	}
 	// The snapshots of a server have no path.
-	if err := checkPath(r.Path); err != nil && (!server || !usesSnapshot(r.Operation) || r.Path != "") {
+	if err := checkPath(r.Path); err != nil && (!server || r.Operation == kandojob.OperationBackup || r.Path != "") {
 		return fail(ReasonPodRejected, err, "%s", err.Error())
 	}
 	r.status.Path = r.Path
+	if server && r.Path == "" && r.volume != nil {
+		r.status.Path = r.volumeSource()
+	}
 	return nil
 }
 
 func (r *run) storageReason() Reason {
-	switch r.Operation {
-	case kandojob.OperationRestore:
+	switch {
+	case r.Operation.IsRestore():
 		return ReasonDownloadFailed
-	case kandojob.OperationDelete:
+	case r.Operation == kandojob.OperationDelete:
 		return ReasonDeleteFailed
 	default:
 		return ReasonUploadFailed
@@ -295,7 +330,19 @@ func (r *run) build(name, app string) error {
 	}
 	namespace := r.status.Namespace
 	r.inputs = takeInputs(spec, name, app, namespace != app)
+	var volume *podVolume
+	var files *kandojob.Volume
+	if r.volume != nil {
+		volume = &podVolume{
+			claim:    r.jobClaim(name, namespace),
+			readOnly: r.Operation == kandojob.OperationBackupVolume,
+			user:     int64(*r.volume.RunAs.User),
+			group:    int64(*r.volume.RunAs.Group),
+		}
+		files = &kandojob.Volume{Folder: filesPath, Source: r.volumeSource()}
+	}
 	r.pod = parsed.complete(r.settings, spec, podOptions{
+		volume:      volume,
 		name:        name,
 		namespace:   namespace,
 		labels:      r.labels(app),
@@ -310,6 +357,7 @@ func (r *run) build(name, app string) error {
 		SkipSSLVerify: r.Params.Profile.SkipSSLVerify,
 		Path:          r.Path,
 		Kopia:         r.kopia,
+		Volume:        files,
 	})
 	return err
 }
@@ -419,11 +467,14 @@ func (r *run) createInputs(ctx context.Context, pod *corev1.Pod) error {
 	return nil
 }
 
+// inputLabels are the labels of the pod that its inputs have, too.
+var inputLabels = []string{LabelJobPod, LabelAppNamespace, LabelControllerNamespace, LabelActionSetUID}
+
 // inputMeta makes the pod the owner, so that Kubernetes deletes an input with the
 // pod even if the controller can't.
 func (r *run) inputMeta(pod *corev1.Pod, name string) metav1.ObjectMeta {
 	labels := map[string]string{}
-	for _, key := range []string{LabelJobPod, LabelAppNamespace, LabelControllerNamespace, LabelActionSetUID} {
+	for _, key := range inputLabels {
 		if v, ok := r.pod.Labels[key]; ok {
 			labels[key] = v
 		}
@@ -447,6 +498,8 @@ type outcome struct {
 	pod *corev1.Pod
 	// Why the wait ended, if the pod didn't finish.
 	lost, late, stuck, crashing, canceled bool
+	// noVolume says that the pod is stuck because its volume doesn't exist.
+	noVolume bool
 	// logErr says why the log of kando couldn't be read.
 	logErr error
 }
@@ -454,7 +507,9 @@ type outcome struct {
 // wait returns when a pod has finished, or won't.
 func (r *run) wait(ctx context.Context) outcome {
 	startLimit := time.Now().Add(kube.GetPodReadyWaitTimeout())
-	limit := startLimit.Add(r.Timeout + terminationGracePeriod*time.Second + apiSlack)
+	volumeLimit := time.Now().Add(r.Timeout)
+	runLimit := r.Timeout + terminationGracePeriod*time.Second + apiSlack
+	limit := startLimit.Add(runLimit)
 	var o outcome
 	for {
 		pod, err := r.cli.CoreV1().Pods(r.pod.Namespace).Get(ctx, r.pod.Name, metav1.GetOptions{})
@@ -475,6 +530,15 @@ func (r *run) wait(ctx context.Context) outcome {
 			o.lost = deletedLongAgo(pod)
 			o.crashing = kandoKeepsCrashing(pod)
 			o.stuck = !commandStarted(pod) && time.Now().After(startLimit)
+			if o.stuck && r.volume != nil {
+				state := r.volumeState(ctx)
+				o.noVolume = state == volumeWaiting || state == volumeCreating
+				if state == volumeCreating && time.Now().Before(volumeLimit) {
+					o.stuck = false
+					startLimit = time.Now().Add(kube.GetPodReadyWaitTimeout())
+					limit = startLimit.Add(runLimit)
+				}
+			}
 		}
 		o.late = time.Now().After(limit)
 		if o.lost || o.crashing || o.stuck || o.late {
@@ -516,6 +580,7 @@ func (r *run) findResult(ctx context.Context, previous bool) (result *kandojob.R
 	for range logAttempts {
 		var data []byte
 		if data, err = r.kandoLog(ctx, previous); err == nil {
+			r.lastLog = data
 			return kandojob.FindResult(bytes.NewReader(data))
 		}
 		time.Sleep(r.poll)
@@ -532,7 +597,7 @@ func (r *run) jobCredentials(ctx context.Context) (*kandojob.Credentials, error)
 		return c, nil
 	}
 	permissions := objectstore.AllAzureSASPermissions()
-	if r.Operation == kandojob.OperationRestore {
+	if r.Operation.IsRestore() {
 		permissions = objectstore.AzureSASPermissions{Read: true, List: true}
 	}
 	secret, expires, err := location.Secret(ctx, *profile)

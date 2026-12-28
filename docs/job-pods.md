@@ -3,7 +3,8 @@
 `StreamBackup` and `StreamRestore` run a backup tool in an image that you
 choose, and move the data to or from object storage without giving that image
 the storage credentials. `StreamDelete` deletes backups that were stored with
-[Kopia](#store-backups-with-kopia).
+[Kopia](#store-backups-with-kopia). `BackupVolume` and `RestoreVolume` do the
+same for the [files on a volume](#back-up-the-files-on-a-volume), and need no image.
 
 Each run has its own pod with two containers:
 
@@ -57,6 +58,7 @@ These Helm values are below `jobPods`:
 | `pod` | `dnsPolicy`, `dnsConfig`, `hostAliases`, `schedulerName` and `hostUsers`. Blueprints can't set these. |
 | `pipeDelivery` | `initContainer` copies the `kando-pipe` program into the pod. `auto` mounts it from the `kando` image on Kubernetes 1.36 or later, which every node has to support. |
 | `failedPods` | How long failed pods are kept. `policy: ttl` keeps each one for `ttl`. `policy: keepLast` keeps the last `keep` pods of each app and action. |
+| `fileBackups` | Turns on [`BackupVolume` and `RestoreVolume`](#back-up-the-files-on-a-volume) |
 | `appEvents` | Creates an event in the namespace of the app when a job fails |
 
 Changes apply to new runs, without a restart of the controller.
@@ -326,6 +328,124 @@ podOverride:
     resources: {limits: {memory: 1Gi}}
 ```
 
+## Back up the files on a volume
+
+`BackupVolume` copies the files on a volume of the app to a Kopia repository. It
+takes a CSI snapshot of the volume first, opens it as a temporary volume in the
+backup namespace, and reads that. `RestoreVolume` writes the files to a new volume
+and gives it to a new `PersistentVolumeClaim` in the namespace of the app. Existing
+files are never overwritten.
+
+Use it for plain files, such as uploads. A snapshot has the state of the volume as
+if the power had failed, so a dump is better for a database.
+
+### Turn file backups on
+
+You need a storage driver that supports snapshots, and a `VolumeSnapshotClass` with
+`deletionPolicy: Delete`. File backups are off by default:
+
+```bash
+--set jobPods.fileBackups=true
+```
+
+::: tip WARNING
+
+Snapshot contents and persistent volumes don't belong to a namespace. With a
+backup namespace, this setting gives the controller access to them in the whole
+cluster, and the admins of the apps can't limit that. Whoever controls the
+controller could open the snapshots of every app.
+
+:::
+
+If you leave `jobPods.namespace` empty and always run jobs in the
+[namespace of the app](#run-a-job-in-the-namespace-of-the-app), the controller gets
+only read access to snapshot classes.
+
+The admin of the app then adds these rules to the
+[`Role`](#give-access-to-an-app). They cover every volume in the namespace, because
+Kubernetes can't limit the creation of snapshots to one volume:
+
+```yaml
+- apiGroups: [""]
+  resources: ["persistentvolumeclaims"]
+  verbs: ["get"]
+- apiGroups: ["snapshot.storage.k8s.io"]
+  resources: ["volumesnapshots"]
+  verbs: ["get", "create", "delete"]
+# Only for a restore
+- apiGroups: [""]
+  resources: ["persistentvolumeclaims"]
+  verbs: ["list", "create", "patch", "delete"]
+```
+
+### Back up and restore files
+
+```yaml
+actions:
+  backup:
+    outputArtifacts:
+      files:
+        keyValue:
+          repositoryPath: "{{ .Phases.copy.Output.repositoryPath }}"
+        kopiaSnapshot: "{{ .Phases.copy.Output.kopiaSnapshot }}"
+    phases:
+    - func: BackupVolume
+      name: copy
+      args:
+        volumeClaim: orders-uploads
+        snapshotClass: csi-snapshots
+        runAs: {user: 1000, group: 1000}
+        timeout: 2h
+        kopia:
+          repositoryPath: "kopia/{{ .StatefulSet.Namespace }}"
+          passwordSecret: {name: orders-kopia, key: password}
+  restore:
+    inputArtifactNames: [files]
+    phases:
+    - func: RestoreVolume
+      name: copy
+      args:
+        volumeClaim: orders-uploads-restored
+        storageClass: fast
+        size: 50Gi
+        runAs: {user: 1000, group: 1000}
+        timeout: 2h
+        kopia:
+          repositoryPath: "{{ .ArtifactsIn.files.KeyValue.repositoryPath }}"
+          snapshot: "{{ .ArtifactsIn.files.KopiaSnapshot }}"
+          passwordSecret: {name: orders-kopia, key: password}
+```
+
+After a restore, change the workload to use the new claim. Delete a backup with
+[`StreamDelete`](functions#streamdelete). Volumes and database backups can share a
+repository.
+
+### Limits of file backups
+
+- All files need the same owner, given in `runAs`. It can't be root. A run fails if
+  a file can't be read, or can't get its owner back.
+- Permissions, times and symbolic links are kept. Access control lists and other
+  extended attributes aren't, and hard links become separate files.
+- The owner and permissions of the top folder of the volume aren't restored.
+- Sockets, pipes, devices, and a `lost+found` folder of root are left out.
+- Some storage, such as certain NFS drivers, ignores `fsGroup`. A restore to a new
+  volume that belongs to root then fails.
+- One phase backs up one volume. Raw block volumes aren't supported.
+- Some storage copies the whole volume for each run. It then needs space and quota
+  for a second volume. The time for that doesn't count as a pod that can't start,
+  but it is limited by `timeout`, too.
+- A failed pod isn't kept, because Kubernetes would then keep the temporary volume.
+  The end of its log is in the log of the controller.
+
+Temporary snapshots and volumes have the label `kanister.io/job`. The controller
+deletes them after each run, and after a restart those of an interrupted run. If it
+can't, the ActionSet says so, and you find them like this:
+
+```bash
+kubectl get pvc,volumesnapshot --all-namespaces --selector=kanister.io/job
+kubectl get pv,volumesnapshotcontent --selector=kanister.io/job
+```
+
 ## Find out about failures
 
 `kubectl describe actionset` shows the `run` of each phase: the pod, its
@@ -342,6 +462,10 @@ namespace, the path of the backup, and a reason code if it failed.
 | `UploadFailed` | The storage refused the backup or wasn't reachable |
 | `RepositoryUnavailable` | The Kopia repository doesn't exist, isn't reachable or has another password |
 | `DownloadFailed` | The backup couldn't be read |
+| `SnapshotFailed` | The volume or snapshot class doesn't exist, or the storage couldn't take the snapshot |
+| `VolumeNotReady` | The temporary or restored volume couldn't be created, or the claim for a restore exists already |
+| `FilesUnreadable` | `runAs` isn't the owner of all files |
+| `FilesNotRestored` | A file couldn't be written, or couldn't get its owner |
 | `DeleteFailed` | The snapshot couldn't be deleted |
 | `KandoFailed` | The `kando` container failed or ran out of memory |
 | `TimedOut` | The run took longer than its timeout |

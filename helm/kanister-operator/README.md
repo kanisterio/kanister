@@ -54,6 +54,7 @@ Parameter | Description | Default
 `jobPods.namespace` | namespace for the pods of functions such as StreamBackup | `""`
 `jobPods.createNamespace` | create that namespace with the restricted Pod Security level | `false`
 `jobPods.onlyController` | allow only the controller to create pods in that namespace | `true`
+`jobPods.fileBackups` | turn on BackupVolume and RestoreVolume, with access to the volume snapshots of the whole cluster | `false`
 `jobPods.*` | other settings of these pods, see `values.yaml` | 
 `serviceAccount.create`| specify if SA will be created | `true`
 `serviceAccount.name`| provided service account name will be used | `None`

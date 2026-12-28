@@ -118,11 +118,13 @@ type Spec struct {
 	KandoResources any
 	// Kopia says that the backup is a snapshot. ValidateKopia describes it.
 	Kopia any
+	// Volume is for the operations with a volume. ValidateVolume describes it.
+	Volume any
 }
 
 // kandoOnly says that an operation needs no command, and so no user image.
 func kandoOnly(op kandojob.Operation) bool {
-	return op == kandojob.OperationDelete
+	return !op.UsesStream()
 }
 
 // mainContainer returns the name of the container that decides when a pod ends.
@@ -320,6 +322,16 @@ type podOptions struct {
 	mountTools bool
 	// cache says that kando needs space for the files of Kopia.
 	cache bool
+	// volume is the claim with the files, if there is one.
+	volume *podVolume
+}
+
+// podVolume is a volume that only kando mounts. The Blueprint can't choose a claim
+// for the pod itself.
+type podVolume struct {
+	claim       string
+	readOnly    bool
+	user, group int64
 }
 
 // complete adds everything that Kanister decides to a merged pod.
@@ -339,6 +351,13 @@ func (p *parsedSpec) complete(settings *Settings, spec *corev1.PodSpec, o podOpt
 		spec.Volumes = append(spec.Volumes, emptyDir(cacheVolume, cacheSize))
 		kando.VolumeMounts = append(kando.VolumeMounts, corev1.VolumeMount{Name: cacheVolume, MountPath: cachePath})
 		kando.Command = append(kando.Command, "--cache-dir="+cachePath)
+	}
+	if v := o.volume; v != nil {
+		spec.Volumes = append(spec.Volumes, corev1.Volume{Name: filesVolume, VolumeSource: corev1.VolumeSource{
+			PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: v.claim},
+		}})
+		kando.VolumeMounts = append(kando.VolumeMounts, corev1.VolumeMount{Name: filesVolume, MountPath: filesPath, ReadOnly: v.readOnly})
+		kando.SecurityContext.RunAsUser, kando.SecurityContext.RunAsGroup = &v.user, &v.group
 	}
 	if kandoOnly(p.Operation) {
 		// Nothing uses the socket, and the pod ends with this container.
@@ -403,6 +422,15 @@ func finishPod(settings *Settings, spec *corev1.PodSpec, o podOptions) *corev1.P
 		RunAsNonRoot:   &yes,
 		FSGroup:        &group,
 		SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault},
+	}
+	if v := o.volume; v != nil {
+		// A new volume often belongs to root, and this lets the group write to it.
+		// For a backup, Kubernetes could change the group of every file, so nothing
+		// is set.
+		spec.SecurityContext.FSGroup = &v.group
+		if v.readOnly {
+			spec.SecurityContext.FSGroup = nil
+		}
 	}
 	spec.DNSPolicy = settings.Pod.DNSPolicy
 	spec.DNSConfig = settings.Pod.DNSConfig

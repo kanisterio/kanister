@@ -75,6 +75,10 @@ jobPods:
     policy: ttl
     ttl: 1h
     keep: 1
+  # fileBackups turns on BackupVolume and RestoreVolume. With a backup namespace, the
+  # controller then has access to the volume snapshots and persistent volumes of the
+  # whole cluster, even if rbac.clusterWide.volumes is false.
+  fileBackups: false
   # appEvents creates an event with the reason of a failure in the namespace of the app.
   appEvents: true
 serviceAccount:

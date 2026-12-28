@@ -45,11 +45,31 @@ const (
 	OperationRestore Operation = "restore"
 	// OperationDelete deletes a Kopia snapshot. It doesn't use the socket.
 	OperationDelete Operation = "delete"
+	// OperationBackupVolume saves the files on a volume as a Kopia snapshot.
+	OperationBackupVolume Operation = "backupVolume"
+	// OperationRestoreVolume writes the files of a Kopia snapshot to a volume.
+	OperationRestoreVolume Operation = "restoreVolume"
 )
+
+// IsBackup says whether the operation creates a backup.
+func (o Operation) IsBackup() bool {
+	return o == OperationBackup || o == OperationBackupVolume
+}
+
+// IsRestore says whether the operation only reads a backup.
+func (o Operation) IsRestore() bool {
+	return o == OperationRestore || o == OperationRestoreVolume
+}
+
+// UsesStream says whether another container sends or gets the data. Without one,
+// kando does the job alone.
+func (o Operation) UsesStream() bool {
+	return o == OperationBackup || o == OperationRestore
+}
 
 // Operations returns all operations.
 func Operations() []Operation {
-	return []Operation{OperationBackup, OperationRestore, OperationDelete}
+	return []Operation{OperationBackup, OperationRestore, OperationDelete, OperationBackupVolume, OperationRestoreVolume}
 }
 
 // Config describes a job. It holds nothing secret.
@@ -62,6 +82,17 @@ type Config struct {
 	Path string `json:"path,omitempty"`
 	// Kopia says that the backup is a Kopia snapshot instead of an object.
 	Kopia *Kopia `json:"kopia,omitempty"`
+	// Volume is only for the operations with a volume.
+	Volume *Volume `json:"volume,omitempty"`
+}
+
+// Volume says which files belong to a job.
+type Volume struct {
+	// Folder is where the volume is mounted.
+	Folder string `json:"folder"`
+	// Source names the volume in the repository. It has to stay the same, because
+	// Kopia finds unchanged files only in earlier snapshots of the same source.
+	Source string `json:"source,omitempty"`
 }
 
 // Kopia describes a snapshot. The repository is in the folder Path of the

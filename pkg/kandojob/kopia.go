@@ -52,8 +52,8 @@ func (j *Job) openRepository(ctx context.Context, storageReason Reason) (*direct
 	options := direct.Options{
 		Password: creds.KopiaPassword,
 		Dir:      dir,
-		ReadOnly: j.Config.Operation == OperationRestore,
-		Create:   j.Config.Operation == OperationBackup,
+		ReadOnly: j.Config.Operation.IsRestore(),
+		Create:   j.Config.Operation.IsBackup(),
 	}
 	rep, err := j.connect(ctx, creds, options)
 	switch {

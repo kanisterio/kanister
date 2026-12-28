@@ -137,23 +137,23 @@ func (s *CleanupSuite) TestInterruptedRun(c *check.C) {
 	ctx := context.Background()
 	run := crv1alpha1.PhaseRun{PodName: "job", Namespace: "backups"}
 	cli := fake.NewClientset(append(secretsOf("job-storage", "job-input-0", "app-secret"), jobPod("job", "a", 0, corev1.PodRunning))...)
-	c.Assert(CleanupInterrupted(ctx, cli, run), check.IsNil)
+	c.Assert(CleanupInterrupted(ctx, cli, nil, run, "orders"), check.IsNil)
 	pods, secrets := names(c, cli)
 	c.Assert(pods, check.HasLen, 0)
 	c.Assert(secrets, check.DeepEquals, []string{"app-secret"})
-	c.Assert(CleanupInterrupted(ctx, cli, run), check.IsNil)
+	c.Assert(CleanupInterrupted(ctx, cli, nil, run, "orders"), check.IsNil)
 
 	// A pod that isn't a job is left alone.
 	database := jobPod("job", "a", 0, corev1.PodRunning)
 	database.Labels = nil
 	cli = fake.NewClientset(database)
-	c.Assert(CleanupInterrupted(ctx, cli, run), check.IsNil)
+	c.Assert(CleanupInterrupted(ctx, cli, nil, run, "orders"), check.IsNil)
 	pods, _ = names(c, cli)
 	c.Assert(pods, check.HasLen, 1)
 
 	for _, verb := range [][2]string{{"get", "pods"}, {"delete", "secrets"}, {"delete", "pods"}} {
 		cli = fake.NewClientset(jobPod("job", "a", 0, corev1.PodRunning))
 		cli.PrependReactor(verb[0], verb[1], func(k8stesting.Action) (bool, runtime.Object, error) { return true, nil, errors.New("no") })
-		c.Assert(CleanupInterrupted(ctx, cli, run), check.NotNil)
+		c.Assert(CleanupInterrupted(ctx, cli, nil, run, "orders"), check.NotNil)
 	}
 }

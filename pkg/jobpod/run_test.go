@@ -538,7 +538,7 @@ func (s *RunSuite) TestExplain(c *check.C) {
 	c.Assert(evaluate(op, outcome{lost: true}, nil).ExitCode, check.IsNil)
 	re := fail(ReasonInternalError, errors.New("detail"), "message")
 	c.Assert(re.Cause(), check.ErrorMatches, "detail")
-	c.Assert(Reasons(), check.HasLen, 16)
+	c.Assert(Reasons(), check.HasLen, 20)
 }
 
 func (s *RunSuite) TestCanceled(c *check.C) {

@@ -50,6 +50,11 @@ const (
 	// ReasonRepositoryUnavailable means that the Kopia repository doesn't exist,
 	// is damaged, or has another password.
 	ReasonRepositoryUnavailable Reason = "RepositoryUnavailable"
+	// ReasonFilesUnreadable means that kando can't read all files of a volume.
+	ReasonFilesUnreadable Reason = "FilesUnreadable"
+	// ReasonFilesNotRestored means that kando can't write a file, or can't give it
+	// its owner.
+	ReasonFilesNotRestored Reason = "FilesNotRestored"
 	// ReasonInternal covers everything else, such as an invalid configuration.
 	ReasonInternal Reason = "Internal"
 )
@@ -67,6 +72,8 @@ type Result struct {
 	Size int64 `json:"size,omitempty"`
 	// Snapshot is the ID of a new Kopia snapshot.
 	Snapshot string `json:"snapshot,omitempty"`
+	// Files names the first files that couldn't be read or written.
+	Files []string `json:"files,omitempty"`
 }
 
 // Succeeded returns whether the job did all it should.
@@ -78,6 +85,8 @@ func (r *Result) Succeeded() bool {
 type Failure struct {
 	Reason Reason
 	Err    error
+	// Files names the first files that the failure is about.
+	Files []string
 }
 
 func (f *Failure) Error() string {

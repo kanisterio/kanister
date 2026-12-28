@@ -135,6 +135,45 @@ func (s *JobPodsSuite) TestNarrowAccess(c *check.C) {
 	})
 }
 
+func rule(group, resource string, verbs ...string) rbacv1.PolicyRule {
+	return rbacv1.PolicyRule{APIGroups: []string{group}, Resources: []string{resource}, Verbs: verbs}
+}
+
+func (s *JobPodsSuite) TestFileBackups(c *check.C) {
+	const snapshots = "snapshot.storage.k8s.io"
+	classes := rule(snapshots, "volumesnapshotclasses", "get")
+	for namespace, want := range map[string][]rbacv1.PolicyRule{
+		// Nothing has to be moved if jobs run beside the app.
+		"": {classes},
+		"backups": {
+			classes,
+			rule(snapshots, "volumesnapshotcontents", "get", "create", "delete"),
+			rule("", "persistentvolumes", "get", "list", "patch"),
+		},
+	} {
+		out := render(c, map[string]string{"jobPods.namespace": namespace, "jobPods.fileBackups": "true", "rbac.clusterWide.volumes": "false"})
+		settings, err := jobpod.ParseSettings([]byte(objects[*corev1.ConfigMap](c, out, "configmap")[fullName+"-job-pods"].Data["settings.yaml"]))
+		c.Assert(err, check.IsNil)
+		c.Assert(settings.FileBackups, check.Equals, true)
+		roles := objects[*rbacv1.ClusterRole](c, out, "clusterrole")
+		c.Assert(roles[fullName+"-file-backups"].Rules, check.DeepEquals, want)
+		binding := objects[*rbacv1.ClusterRoleBinding](c, out, "clusterrolebinding")[fullName+"-file-backups"]
+		c.Assert(binding, check.NotNil)
+		c.Assert(binding.RoleRef.Name, check.Equals, fullName+"-file-backups")
+		c.Assert(binding.Subjects, check.HasLen, 1)
+		jobs := roles[fullName+"-job-pods"].Rules
+		c.Assert(jobs[len(jobs)-2:], check.DeepEquals, []rbacv1.PolicyRule{
+			rule("", "persistentvolumeclaims", "get", "list", "create", "patch", "delete"),
+			rule(snapshots, "volumesnapshots", "get", "create", "delete"),
+		})
+	}
+
+	out := render(c, map[string]string{"jobPods.namespace": "backups"})
+	roles := objects[*rbacv1.ClusterRole](c, out, "clusterrole")
+	c.Assert(roles[fullName+"-file-backups"], check.IsNil)
+	c.Assert(allows(roles[fullName+"-job-pods"].Rules, snapshots), check.Equals, false)
+}
+
 func (s *JobPodsSuite) TestNamespaceOfKanisterIsRefused(c *check.C) {
 	app, err := NewHelmApp(map[string]string{"jobPods.namespace": kanisterName}, kanisterName, localChart, kanisterName, "", true)
 	c.Assert(err, check.IsNil)

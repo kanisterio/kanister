@@ -76,6 +76,10 @@ func (j *Job) Run(ctx context.Context) error {
 		service.Sent = j.sent
 	case OperationDelete:
 		return j.report(j.delete(ctx))
+	case OperationBackupVolume:
+		return j.report(j.saveVolume(ctx))
+	case OperationRestoreVolume:
+		return j.report(j.restoreVolume(ctx))
 	default:
 		return j.report(nil, errkit.New("Unknown operation", "operation", j.Config.Operation))
 	}
@@ -86,6 +90,10 @@ func (j *Job) Run(ctx context.Context) error {
 func (j *Job) report(result *Result, err error) error {
 	if err != nil {
 		result = &Result{Reason: reasonOf(err), Message: j.redact(err.Error())}
+		var f *Failure
+		if errors.As(err, &f) {
+			result.Files = f.Files
+		}
 	}
 	j.once.Do(func() {
 		if writeErr := WriteResult(j.Log, result); writeErr != nil {

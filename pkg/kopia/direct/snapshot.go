@@ -60,10 +60,10 @@ type Snapshot struct {
 // snapshot is saved.
 func (r *Repository) SaveStream(ctx context.Context, source string, tags map[string]string, in io.Reader) (*Snapshot, error) {
 	entry := virtualfs.StreamingFileFromReader(streamFile, io.NopCloser(in))
-	return r.save(ctx, source, tags, virtualfs.NewStaticDirectory(streamFile, []fs.Entry{entry}))
+	return r.save(ctx, source, tags, virtualfs.NewStaticDirectory(streamFile, []fs.Entry{entry}), nil)
 }
 
-func (r *Repository) save(ctx context.Context, source string, tags map[string]string, root fs.Directory) (*Snapshot, error) {
+func (r *Repository) save(ctx context.Context, source string, tags map[string]string, root fs.Directory, ignore []string) (*Snapshot, error) {
 	options := r.ClientOptions()
 	info := snapshot.SourceInfo{UserName: options.Username, Host: options.Hostname, Path: path.Clean("/" + source)}
 	var saved *Snapshot
@@ -72,9 +72,9 @@ func (r *Repository) save(ctx context.Context, source string, tags map[string]st
 		if err != nil {
 			return err
 		}
-		policies, err := policy.TreeForSource(ctx, w, info)
+		policies, err := strictPolicies(ctx, w, info, ignore)
 		if err != nil {
-			return errkit.Wrap(err, "Failed to read the policies of the repository")
+			return err
 		}
 		uploader := upload.NewUploader(w)
 		// A checkpoint is a snapshot that would stay if the run failed.
@@ -83,7 +83,7 @@ func (r *Repository) save(ctx context.Context, source string, tags map[string]st
 		if err != nil {
 			return errkit.Wrap(err, "Failed to upload the snapshot")
 		}
-		if err := complete(m); err != nil {
+		if err := r.withStorageFailure(complete(m)); err != nil {
 			return err
 		}
 		m.Description = "Kanister backup"
@@ -118,13 +118,68 @@ func complete(m *snapshot.Manifest) error {
 	if failed == 0 {
 		return nil
 	}
-	var names []string
+	unreadable := &UnreadableError{Count: failed}
 	for _, f := range summary.FailedEntries {
-		if len(names) < maxNamedFiles {
-			names = append(names, fmt.Sprintf("%s (%s)", f.EntryPath, f.Error))
+		if len(unreadable.Files) < maxNamedFiles {
+			unreadable.Files = append(unreadable.Files, f.EntryPath)
+			unreadable.errors = append(unreadable.errors, f.Error)
 		}
 	}
-	return errkit.New(fmt.Sprintf("%d files couldn't be read: %s", failed, strings.Join(names, ", ")))
+	return unreadable
+}
+
+// UnreadableError says that files couldn't be read, and so weren't saved.
+type UnreadableError struct {
+	Count int
+	// Files has the names of the first few files.
+	Files  []string
+	errors []string
+}
+
+func (e *UnreadableError) Error() string {
+	details := make([]string, len(e.Files))
+	for i := range e.Files {
+		details[i] = fmt.Sprintf("%s (%s)", e.Files[i], e.errors[i])
+	}
+	return fmt.Sprintf("%d files couldn't be read: %s", e.Count, strings.Join(details, ", "))
+}
+
+// withStorageFailure finds out whether the files or the storage caused an error,
+// because Kopia reports both for a file.
+func (r *Repository) withStorageFailure(err error) error {
+	var unreadable *UnreadableError
+	if r.storage == nil || !errors.As(err, &unreadable) {
+		return err
+	}
+	failure := r.storage.lastFailure()
+	if failure == nil {
+		return err
+	}
+	for _, e := range unreadable.errors {
+		if strings.Contains(e, failure.Error()) {
+			return errors.Join(ErrStorage, failure)
+		}
+	}
+	return err
+}
+
+// strictPolicies returns the policies of the repository without the ones that
+// leave out files. Even the defaults of Kopia do that, for example if a folder has
+// a file with the name .kopiaignore, and the snapshot looks complete anyway.
+func strictPolicies(ctx context.Context, rep repo.Repository, info snapshot.SourceInfo, ignore []string) (*policy.Tree, error) {
+	tree, err := policy.TreeForSource(ctx, rep, info)
+	if err != nil {
+		return nil, errkit.Wrap(err, "Failed to read the policies of the repository")
+	}
+	strict := *tree.EffectivePolicy()
+	strict.FilesPolicy = policy.FilesPolicy{IgnoreRules: ignore, IgnoreCacheDirectories: policy.NewOptionalBool(false)}
+	strict.ErrorHandlingPolicy = policy.ErrorHandlingPolicy{
+		IgnoreFileErrors:      policy.NewOptionalBool(false),
+		IgnoreDirectoryErrors: policy.NewOptionalBool(false),
+		// These are sockets, pipes and devices, which have no content.
+		IgnoreUnknownTypes: policy.NewOptionalBool(true),
+	}
+	return policy.BuildTree(map[string]*policy.Policy{".": &strict}, policy.DefaultPolicy), nil
 }
 
 func lastComplete(ctx context.Context, rep repo.Repository, info snapshot.SourceInfo) ([]*snapshot.Manifest, error) {

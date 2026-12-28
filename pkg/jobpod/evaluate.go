@@ -29,6 +29,9 @@ const (
 	// starts. The pod would otherwise wait until its timeout.
 	kandoRestartLimit = 3
 
+	seeKandoLog      = "The log of the kando container says why"
+	seeControllerLog = "The log of the controller says why"
+
 	reasonOOMKilled        = "OOMKilled"
 	reasonDeadlineExceeded = "DeadlineExceeded"
 	reasonStartError       = "StartError"
@@ -43,8 +46,6 @@ func containerStatus(statuses []corev1.ContainerStatus, name string) *corev1.Con
 	return nil
 }
 
-// commandStatus returns the status of the container with the user's command. It
-// is the only one that isn't an init container.
 // kandoStatus returns the status of the kando container. It is the only container
 // if there is no command.
 func kandoStatus(pod *corev1.Pod) *corev1.ContainerStatus {
@@ -54,6 +55,8 @@ func kandoStatus(pod *corev1.Pod) *corev1.ContainerStatus {
 	return containerStatus(pod.Status.ContainerStatuses, kandoContainer)
 }
 
+// commandStatus returns the status of the container with the user's command. It
+// is the only one that isn't an init container.
 func commandStatus(pod *corev1.Pod) *corev1.ContainerStatus {
 	if len(pod.Status.ContainerStatuses) == 0 {
 		return nil
@@ -110,6 +113,8 @@ func explain(op kandojob.Operation, o outcome, result *kandojob.Result) *RunErro
 		return fail(ReasonCanceled, nil, "the ActionSet was deleted during the run")
 	case o.crashing:
 		return fail(ReasonKandoFailed, nil, "the kando container crashed %d times before it was ready", kandoRestartLimit)
+	case o.stuck && o.noVolume:
+		return fail(ReasonVolumeNotReady, nil, "the volume of the pod wasn't created in time")
 	case o.stuck:
 		return fail(ReasonPodNotStarted, nil, "the %s container didn't start in time%s", mainContainer(op), waitingFor(o.pod))
 	case o.late:
@@ -201,18 +206,29 @@ func explainKando(result *kandojob.Result) *RunError {
 	}
 	switch result.Reason {
 	case kandojob.ReasonUploadFailed:
-		return fail(ReasonUploadFailed, nil, "the storage didn't take the backup. The log of the kando container says why")
+		return fail(ReasonUploadFailed, nil, "the storage didn't take the backup. "+seeKandoLog)
 	case kandojob.ReasonDownloadFailed:
-		return fail(ReasonDownloadFailed, nil, "the backup couldn't be read. The log of the kando container says why")
+		return fail(ReasonDownloadFailed, nil, "the backup couldn't be read. "+seeKandoLog)
 	case kandojob.ReasonRepositoryUnavailable:
-		return fail(ReasonRepositoryUnavailable, nil, "the Kopia repository can't be opened. The log of the kando container says why")
+		return fail(ReasonRepositoryUnavailable, nil, "the Kopia repository can't be opened. "+seeKandoLog)
 	case kandojob.ReasonDeleteFailed:
-		return fail(ReasonDeleteFailed, nil, "the snapshot couldn't be deleted. The log of the kando container says why")
+		return fail(ReasonDeleteFailed, nil, "the snapshot couldn't be deleted. "+seeKandoLog)
+	case kandojob.ReasonFilesUnreadable:
+		return fail(ReasonFilesUnreadable, nil, "kando can't read all files of the volume%s. Check runAs", firstFiles(result))
+	case kandojob.ReasonFilesNotRestored:
+		return fail(ReasonFilesNotRestored, nil, "kando can't write all files, or can't give them their owners%s. Check runAs. "+seeKandoLog, firstFiles(result))
 	case kandojob.ReasonInternal:
-		return fail(ReasonKandoFailed, nil, "the kando container failed. Its log says why")
+		return fail(ReasonKandoFailed, nil, "the kando container failed. "+seeKandoLog)
 	default:
 		return nil
 	}
+}
+
+func firstFiles(result *kandojob.Result) string {
+	if len(result.Files) == 0 {
+		return ""
+	}
+	return ", for example " + strings.Join(result.Files, ", ")
 }
 
 func kandoCrashed(pod *corev1.Pod) bool {
