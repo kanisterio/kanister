@@ -189,6 +189,19 @@ func (s *DirectSuite) TestFilesOfOthers(c *check.C) {
 	c.Assert(errors.As(err, &writeErr), check.Equals, true, check.Commentf("%v", err))
 	c.Assert(writeErr.File, check.Equals, "good")
 	c.Assert(err, check.ErrorMatches, "(?s).*could not change owner.*")
+
+	// The owner of a link fails in another way.
+	links := newFolder(c)
+	defer os.RemoveAll(links) //nolint:errcheck
+	c.Assert(os.Symlink("nowhere", filepath.Join(links, "link")), check.IsNil)
+	c.Assert(os.Lchown(filepath.Join(links, "link"), 1234, 1234), check.IsNil)
+	other, err = r.SaveFolder(ctx, "x", nil, links)
+	c.Assert(err, check.IsNil)
+	undo = unprivileged(c)
+	_, err = r.RestoreFolder(ctx, other.ID, to)
+	undo()
+	c.Assert(errors.As(err, &writeErr), check.Equals, true, check.Commentf("%v", err))
+	c.Assert(writeErr.File, check.Equals, "link")
 }
 
 func (s *DirectSuite) TestNoFolder(c *check.C) {

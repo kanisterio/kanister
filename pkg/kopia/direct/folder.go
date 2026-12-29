@@ -21,6 +21,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"github.com/kanisterio/errkit"
 	"github.com/kopia/kopia/fs"
@@ -110,6 +111,17 @@ func (o *volumeOutput) FinishDirectory(ctx context.Context, relativePath string,
 		return nil
 	}
 	return o.FilesystemOutput.FinishDirectory(ctx, relativePath, e)
+}
+
+// CreateSymlink names the link in an error. For some of them, Kopia returns only the
+// number that the system call has returned.
+func (o *volumeOutput) CreateSymlink(ctx context.Context, relativePath string, e fs.Symlink) error {
+	err := o.FilesystemOutput.CreateSymlink(ctx, relativePath, e)
+	var number syscall.Errno
+	if errors.As(err, &number) {
+		return &os.PathError{Op: "symlink", Path: filepath.Join(o.TargetPath, filepath.FromSlash(relativePath)), Err: err}
+	}
+	return err
 }
 
 func (r *Repository) restoreError(folder string, err error) error {
