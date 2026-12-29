@@ -18,6 +18,9 @@ Pull request process is described in [contributing guide](./CONTRIBUTING.md#subm
 - If PR introduces breaking changes, fixes a bug or adds a new feature, there should be a [release note](#release-notes)
     - Reviewer may request changes from the contributor to add a release note
     - Reviewer may add a release note by themself in order to unblock the merge process
+- PR title and labels are ready for the [generated notes](#generated-notes)
+    - Reviewer should add the label that matches the change
+    - Reviewer may edit the title to make it clear to users
 - The copyright year and author header is up to date with the [boilerplace header](/build/boilerplate.go.txt)
 
 ## Requesting changes
@@ -71,3 +74,21 @@ upgrade:
 ```
 
 See [release notes](./releasenotes/README.md) for more info.
+
+### Generated notes
+
+GitHub generates a list of changes from the titles and labels of merged PRs. It is published below the reno notes in each release.
+A PR is listed under the first matching section, as configured in [release.yml](.github/release.yml):
+
+| Label | Section |
+| --- | --- |
+| `security` | Security Fixes |
+| `breaking-change` | Breaking Changes and Deprecations |
+| `enhancement` | New Features |
+| `bug` | Bug Fixes |
+| no label from this list | Other Changes |
+
+PRs labelled `dependencies` are left out, unless they also have one of the labels above.
+
+If a PR fixes a publicly known vulnerability in Kanister, its title and its reno note must include the CVE or GHSA ID.
+If the vulnerability is not public yet, leave the ID out and add it once the advisory is published.

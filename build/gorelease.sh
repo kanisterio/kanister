@@ -28,10 +28,11 @@ fi
 ## Set default changelog file
 CHANGELOG_FILE=${CHANGELOG_FILE:-./CHANGELOG_CURRENT.md}
 
-RELEASE_NOTES=""
+## GitHub generates the release notes, and the changelog file is placed above them
+RELEASE_HEADER=""
 if [ -n "${CHANGELOG_FILE:-}" ]
 then
-	RELEASE_NOTES="--release-notes ${CHANGELOG_FILE}"
+	RELEASE_HEADER="--release-header ${CHANGELOG_FILE}"
 fi
 
 if [ -n "${GHCR_LOGIN_TOKEN}" ]
@@ -39,4 +40,4 @@ then
 	docker login https://ghcr.io -u ${GHCR_LOGIN_USER:?"GHCR_LOGIN_USER not specified"} -p ${GHCR_LOGIN_TOKEN}
 fi
 
-goreleaser release --parallelism=1 --clean --debug --timeout 120m ${RELEASE_NOTES} ${GORELEASE_PARAMS}
+goreleaser release --parallelism=1 --clean --debug --timeout 120m ${RELEASE_HEADER} ${GORELEASE_PARAMS}

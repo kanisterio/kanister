@@ -70,11 +70,7 @@ snapshot:
 checksum:
   name_template: 'checksums.txt'
 changelog:
-  sort: asc
-  filters:
-    exclude:
-    - '^docs:'
-    - '^test:'
-    - '^pre-release:'
+  # Categories are configured in .github/release.yml
+  use: github-native
 archives:
   - allow_different_binary_count: true

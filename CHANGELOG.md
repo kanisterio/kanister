@@ -236,7 +236,7 @@
 ### Security Issues
 
 <!-- releasenotes/notes/limit-rbac-kanister-operator-3c933af021b8d48a.yaml @ b'a72741deb67462a80a93856794d8a5c4425bb7c1' -->
-* Enhanced security by removing the default `edit` `ClusterRoleBinding` assignment, minimizing the risk of excessive permissions.
+* Enhanced security by removing the default `edit` `ClusterRoleBinding` assignment, minimizing the risk of excessive permissions. Fixes CVE-2024-43403 (GHSA-h27c-6xm3-mcqp).
 
 ### Upgrade Notes
 

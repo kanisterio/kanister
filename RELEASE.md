@@ -7,6 +7,7 @@ Release process:
 - Review and validate created PR that it doesn't have any unintended changes
 - Make sure to validate that all merged PRs in the release have [release notes](#release-notes)
 	- Make sure that CHANGELOG.md and CHANGELOG_CURRENT.md contain release notes for the release version
+	- Review the preview of the GitHub generated notes in the PR description, and correct PR titles and labels where needed
 	- **NOTE** While we establish the new process of release notes, it may be required to add notes in pre-release step by committing them into pre-release branch
 - Approve and merge the pre-release PR (it will be merged by `kueue` when approved)
 - Merging of pre-release PR will trigger the `release.yaml` pipeline, which will create a github release and publish the images
@@ -60,6 +61,13 @@ git log 0.106.0..HEAD --invert-grep --grep='deps' --grep='docs' --grep='build' |
 And verifying that PRs have release notes.
 
 This is a bit tedious, but should be less of an issue as we establish a process of adding release notes.
+
+GitHub also generates notes from the titles and labels of the PRs merged since the previous release, and they are published below the reno notes.
+See [the review guide](CODE_REVIEW.md#generated-notes) for the labels and the section each one maps to.
+The pre-release PR description contains a preview. To correct it, edit the title or labels of the merged PR. The notes are generated again when the release is published.
+
+Every publicly known vulnerability in Kanister that the release fixes must be named in the release notes, with its CVE or GHSA ID.
+Compare the notes with the [security advisories](https://github.com/kanisterio/kanister/security/advisories).
 
 
 ## Handling Failures
@@ -142,6 +150,8 @@ $ make gorelease CHANGELOG_FILE=./CHANGELOG.md GORELEASE_PARAMS='--draft'
 Finally, go to https://github.com/kanisterio/kanister/releases, and publish the draft release.
 
 ## Post-release Checks
+
+- Verify that the release notes are readable and name every publicly known Kanister vulnerability fixed in the release.
 
 - Verify the Kanister [repo](https://github.com/kanisterio/kanister/releases) for the new release tag.
 

@@ -107,7 +107,11 @@ Kanister is using the [reno](https://docs.openstack.org/reno/latest/) tool to tr
 Release note can be added with `make reno-new note=<note_name>` command, which will create a note file.
 Contributor should edit and commit the note file.
 
-See [release notes](./releasenotes/README.md) for more info.
+GitHub also generates a list of merged PRs from their titles and labels, which is published below the reno notes.
+Write the PR title so that it makes sense to someone who is deciding whether to upgrade.
+Maintainers add the labels during review.
+
+See [release notes](CODE_REVIEW.md#release-notes) for more info.
 
 ### Submitting Pull Requests
 

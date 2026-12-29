@@ -1,0 +1,28 @@
+# Configures the release notes that GitHub generates for each release.
+# A pull request is listed under the first category that matches one of its labels.
+# See CODE_REVIEW.md#release-notes for how labels and titles are used.
+changelog:
+  exclude:
+    authors:
+      # pre-release version bumps
+      - github-actions[bot]
+      - github-actions
+  categories:
+    - title: Security Fixes
+      labels:
+        - security
+    - title: Breaking Changes and Deprecations
+      labels:
+        - breaking-change
+    - title: New Features
+      labels:
+        - enhancement
+    - title: Bug Fixes
+      labels:
+        - bug
+    - title: Other Changes
+      labels:
+        - "*"
+      exclude:
+        labels:
+          - dependencies
