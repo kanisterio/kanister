@@ -1,0 +1,6 @@
+---
+fixes:
+  - |
+    Fixed the controller ignoring ActionSet and Blueprint deletions delivered as
+    ``cache.DeletedFinalStateUnknown`` after a watch reconnect, which left the
+    deleted ActionSet running instead of cancelling it.
