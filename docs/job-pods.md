@@ -463,7 +463,7 @@ namespace, the path of the backup, and a reason code if it failed.
 | `PodRejected` | A field, image or namespace isn't allowed, or the cluster refused the pod |
 | `PodNotStarted` | The image can't be pulled, or no node fits |
 | `CommandFailed` | The command failed |
-| `CommandOutOfMemory` | The command used more memory than its limit |
+| `CommandOutOfMemory` | The command used more memory than its limit. If Kubernetes doesn't notice why the command was killed, the reason is `CommandFailed`, with exit code 137 |
 | `NoDataSaved` | The command succeeded, but sent no data |
 | `UploadFailed` | The storage refused the backup or wasn't reachable |
 | `RepositoryUnavailable` | The Kopia repository doesn't exist, isn't reachable or has another password |

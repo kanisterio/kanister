@@ -35,6 +35,11 @@ const (
 	reasonOOMKilled        = "OOMKilled"
 	reasonDeadlineExceeded = "DeadlineExceeded"
 	reasonStartError       = "StartError"
+
+	// exitKilled is the exit code of a command that was stopped with SIGKILL. The
+	// kernel does so when memory runs out. Kubernetes sets reasonOOMKilled only if
+	// it learns about that before the container has ended.
+	exitKilled = 137
 )
 
 func containerStatus(statuses []corev1.ContainerStatus, name string) *corev1.ContainerStatus {
@@ -187,6 +192,8 @@ func explainCommand(op kandojob.Operation, pod *corev1.Pod, exit *corev1.Contain
 		return fail(ReasonKandoFailed, nil, "the kando container crashed during the run")
 	case exit.Reason == reasonStartError:
 		return fail(ReasonCommandFailed, nil, "the %s command couldn't be started", op)
+	case exit.ExitCode == exitKilled:
+		return fail(ReasonCommandFailed, nil, "the %s command was killed (exit code %d). It may have run out of memory", op, exit.ExitCode)
 	case exit.ExitCode != 0 && !strings.Contains(exit.Message, kandopipe.NothingPrinted):
 		return fail(ReasonCommandFailed, nil, "the %s command exited with code %d", op, exit.ExitCode)
 	case logErr != nil:

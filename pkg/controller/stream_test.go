@@ -391,7 +391,13 @@ func (s *StreamSuite) TestCommandFailures(c *check.C) {
 	s.fails(c, jobpod.ReasonNoDataSaved, ".*sent no data", "StreamBackup", command("fail/empty", "true"), nil)
 	s.fails(c, jobpod.ReasonNoDataSaved, ".*sent no data", "StreamBackup", command("fail/socket", "true", "stream: socket"), nil)
 	oom := strings.Replace(command("fail/memory", "echo a; tail /dev/zero"), "  env:", "  resources: {limits: {memory: 30Mi}}\n  env:", 1)
-	s.fails(c, jobpod.ReasonCommandOutOfMemory, ".*ran out of memory", "StreamBackup", oom, nil)
+	name := s.launch(c, "StreamBackup", oom, nil)
+	reason, message := jobpod.ReasonCommandOutOfMemory, ".*ran out of memory"
+	if s.finish(c, name).Status.Actions[0].Phases[0].Run.Reason == string(jobpod.ReasonCommandFailed) {
+		// Kubernetes sometimes only sees that the command was killed, but not why.
+		reason, message = jobpod.ReasonCommandFailed, ".*was killed .exit code 137.. It may have run out of memory"
+	}
+	s.failed(c, name, reason, message)
 	s.fails(c, jobpod.ReasonTimedOut, ".*longer than its timeout", "StreamBackup", command("fail/time", "echo a; sleep 100", "timeout: 5s"), nil)
 	if s.canClean {
 		for _, path := range []string{"command", "empty", "socket", "memory", "time"} {

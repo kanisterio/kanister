@@ -392,6 +392,7 @@ func (s *RunSuite) TestFailedCommands(c *check.C) {
 		{exitedWith(1, "Error", kandopipe.NothingPrinted), "", ReasonNoDataSaved, ".*sent no data", 1},
 		{exitedWith(137, reasonOOMKilled, ""), saved, ReasonCommandOutOfMemory, ".*ran out of memory", 137},
 		{exitedWith(0, reasonOOMKilled, ""), saved, ReasonCommandOutOfMemory, ".*ran out of memory", 0},
+		{exitedWith(137, "Error", ""), "", ReasonCommandFailed, ".*was killed .exit code 137.. It may have run out of memory", 137},
 		{exitedWith(128, reasonStartError, ""), "", ReasonCommandFailed, "the backup command couldn't be started", 128},
 		{with(exited(1), func(p *corev1.Pod) { p.Status.InitContainerStatuses[0].RestartCount = 1 }), "", ReasonKandoFailed, ".*crashed during the run", 1},
 		{with(exited(1), func(p *corev1.Pod) { p.Status.InitContainerStatuses[0].State.Terminated.Reason = reasonOOMKilled }), "", ReasonKandoFailed, ".*crashed during the run", 1},
