@@ -45,7 +45,7 @@ pids+=($!)
 failed=0
 for pid in "${pids[@]}"; do wait "$pid" || failed=1; done
 if [ "$failed" = 1 ]; then
-  grep -hv '^{' "$logs"/*
+  cat "$logs"/*
 fi
 grep -hE '^(PASS|FAIL|SKIP|PANIC|MISS): ' "$logs"/* | sed 's/^\([A-Z]*\): [^ ]* /\1 /' | sort
 # Everything has to run here. A skipped test would prove nothing.

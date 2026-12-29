@@ -194,8 +194,8 @@ setup() {
   same "The controller can read the login that the app admin allowed" yes "$(kubectl auth can-i get secret/orders-db-backup -n orders --as=$who || true)"
   same "The controller can read any other Secret of the app" no "$(kubectl auth can-i get secret/other -n orders --as=$who 2>/dev/null || true)"
   same "The controller can run commands in the pods of the app" no "$(kubectl auth can-i create pods --subresource=exec -n orders --as=$who 2>/dev/null || true)"
-  sql "create table if not exists orders (id serial primary key, customer text, total numeric(10,2))"
-  sql "truncate orders; insert into orders (customer, total) select 'customer ' || i % 1000, i % 977 from generate_series(1, 500000) i"
+  sql "drop table if exists orders; create table orders (id serial primary key, customer text, total numeric(10,2), note text)"
+  sql "insert into orders (customer, total, note) select 'customer ' || i % 1000, i % 977, md5(i::text) from generate_series(1, 1000000) i"
   good "the database has $(orders)"
 }
 

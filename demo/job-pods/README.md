@@ -48,7 +48,7 @@ compares its checksum. It takes a few minutes and 10 GB more disk space.
 | `setup` | The controller works without access to the whole cluster. | It can read `orders-db-backup`, but no other Secret of the app, and can't run commands in its pods. | [job-pods.yaml], [rbac.yaml] | [job_pods_test.go] |
 | `blueprint` | A Blueprint is the official image and a plain `pg_dump`. | There is no `kando` and no storage profile in the command. | [postgres.yaml], [stream.go] | [examples_test.go] |
 | `backup` | The size and path of the backup end up in the ActionSet. | The size in the ActionSet is the one in the storage. No pod or Secret is left. | [run.go], [job.go] | [stream_test.go] `TestBackupAndRestore` |
-| `restore` | The data comes back. | The same 500000 rows with the same checksum, after the table was dropped. | [run.go], [job.go] | [stream_test.go] `TestBackupAndRestore` |
+| `restore` | The data comes back. | The same million rows with the same checksum, after the table was dropped. | [run.go], [job.go] | [stream_test.go] `TestBackupAndRestore` |
 | `failure` | A dump that fails halfway is a failed backup. | `CommandFailed`, and nothing was added to the storage. | [evaluate.go], [streamer_s3.go] | [stream_test.go] `TestCommandFailures`, `TestStorageFailures` |
 | `isolation` | The image of the user can't get the storage credentials. | The search finds the login of the database, but not the key of the storage. `kubectl exec` is refused. | [build.go], [job-pods.yaml] | [build_test.go] |
 | `before` | Blueprints of today still work. | A warning about the credentials in the command, and the Blueprint is accepted. | [credentials.go] | [credentials_test.go] |
