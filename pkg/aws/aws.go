@@ -112,7 +112,7 @@ func fetchStaticAWSCredentials(config map[string]string) aws.CredentialsProvider
 		return nil
 	}
 
-	return credentials.NewStaticCredentialsProvider(config[AccessKeyID], config[SecretAccessKey], "")
+	return credentials.NewStaticCredentialsProvider(config[AccessKeyID], config[SecretAccessKey], config[SessionToken])
 }
 
 func fetchWebIdentityTokenFromConfig(config map[string]string, assumeRoleDuration time.Duration, region string) aws.CredentialsProvider {

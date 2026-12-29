@@ -15,6 +15,9 @@
 package kanctl
 
 import (
+	"fmt"
+	"os"
+
 	"github.com/kanisterio/blueprints"
 	"github.com/kanisterio/errkit"
 
@@ -36,5 +39,11 @@ func performBlueprintValidation(p *validateParams) error {
 	if err != nil {
 		return err
 	}
-	return validate.Do(bp, p.functionVersion)
+	if err := validate.Do(bp, p.functionVersion); err != nil {
+		return err
+	}
+	for _, warning := range validate.CredentialWarnings(bp) {
+		fmt.Fprintln(os.Stderr, "Warning: "+warning)
+	}
+	return nil
 }

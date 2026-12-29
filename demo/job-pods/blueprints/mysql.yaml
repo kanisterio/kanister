@@ -1,0 +1,65 @@
+apiVersion: cr.kanister.io/v1alpha1
+kind: Blueprint
+metadata:
+  name: mysql-stream
+  namespace: kanister
+actions:
+  backup:
+    outputArtifacts:
+      dump:
+        keyValue:
+          path: "{{ .Phases.dump.Output.path }}"
+    phases:
+    - func: StreamBackup
+      name: dump
+      args:
+        path: "mysql/{{ .StatefulSet.Namespace }}/{{ .StatefulSet.Name }}/{{ .Time }}.sql.gz"
+        timeout: 2h
+        container:
+          image: mysql:8.4
+          command:
+          - bash
+          - -c
+          - |
+            set -euo pipefail
+            mysqldump --defaults-extra-file=/etc/mysql-login/my.cnf \
+              --single-transaction --no-tablespaces --databases "$DATABASE" | gzip
+          securityContext: {runAsUser: 999}
+          env:
+          - {name: DATABASE, value: shop}
+          volumeMounts:
+          - {name: login, mountPath: /etc/mysql-login, readOnly: true}
+        pod:
+          volumes:
+          - name: login
+            secret: {secretName: orders-mysql-backup}
+  restore:
+    inputArtifactNames: ["dump"]
+    phases:
+    - func: StreamRestore
+      name: load
+      args:
+        path: "{{ .ArtifactsIn.dump.KeyValue.path }}"
+        timeout: 4h
+        container:
+          image: mysql:8.4
+          command:
+          - bash
+          - -c
+          - |
+            set -euo pipefail
+            gunzip | mysql --defaults-extra-file=/etc/mysql-login/my.cnf
+          securityContext: {runAsUser: 999}
+          volumeMounts:
+          - {name: login, mountPath: /etc/mysql-login, readOnly: true}
+        pod:
+          volumes:
+          - name: login
+            secret: {secretName: orders-mysql-backup}
+  delete:
+    inputArtifactNames: ["dump"]
+    phases:
+    - func: LocationDelete
+      name: remove
+      args:
+        artifact: "{{ .ArtifactsIn.dump.KeyValue.path }}"

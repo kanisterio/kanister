@@ -1,0 +1,219 @@
+# A storage driver with snapshots, for test clusters with one node. Its volumes are
+# folders on that node. It is the CSI hostpath driver of the Kubernetes project,
+# without the parts that the demo and the tests don't need.
+#
+# It needs the CRDs of volume snapshots first, see demo.sh.
+apiVersion: storage.k8s.io/v1
+kind: CSIDriver
+metadata:
+  name: hostpath.csi.k8s.io
+spec:
+  attachRequired: false
+  volumeLifecycleModes:
+  - Persistent
+  - Ephemeral
+  podInfoOnMount: true
+  fsGroupPolicy: File
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: csi
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: csi
+  namespace: csi
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: csi-hostpath-demo
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: cluster-admin
+subjects:
+- kind: ServiceAccount
+  name: csi
+  namespace: csi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: snapshot-controller
+  namespace: csi
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: sc
+  template:
+    metadata:
+      labels:
+        app: sc
+    spec:
+      containers:
+      - args:
+        - --v=3
+        - --leader-election=false
+        image: registry.k8s.io/sig-storage/snapshot-controller:v8.7.1
+        name: c
+      serviceAccountName: csi
+---
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: csi-hostpath
+provisioner: hostpath.csi.k8s.io
+reclaimPolicy: Delete
+volumeBindingMode: WaitForFirstConsumer
+---
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: csi-hostpath-retain
+provisioner: hostpath.csi.k8s.io
+reclaimPolicy: Retain
+volumeBindingMode: Immediate
+---
+apiVersion: snapshot.storage.k8s.io/v1
+deletionPolicy: Delete
+driver: hostpath.csi.k8s.io
+kind: VolumeSnapshotClass
+metadata:
+  name: csi-snapshots
+---
+apiVersion: snapshot.storage.k8s.io/v1
+deletionPolicy: Retain
+driver: hostpath.csi.k8s.io
+kind: VolumeSnapshotClass
+metadata:
+  name: csi-snapshots-retain
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: csi-hostpathplugin
+  namespace: csi
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/component: plugin
+      app.kubernetes.io/instance: hostpath.csi.k8s.io
+      app.kubernetes.io/name: csi-hostpathplugin
+      app.kubernetes.io/part-of: csi-driver-host-path
+  serviceName: csi-hostpathplugin
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/component: plugin
+        app.kubernetes.io/instance: hostpath.csi.k8s.io
+        app.kubernetes.io/name: csi-hostpathplugin
+        app.kubernetes.io/part-of: csi-driver-host-path
+    spec:
+      containers:
+      - args:
+        - --drivername=hostpath.csi.k8s.io
+        - --v=5
+        - --endpoint=$(CSI_ENDPOINT)
+        - --nodeid=$(KUBE_NODE_NAME)
+        env:
+        - name: CSI_ENDPOINT
+          value: unix:///csi/csi.sock
+        - name: KUBE_NODE_NAME
+          valueFrom:
+            fieldRef:
+              apiVersion: v1
+              fieldPath: spec.nodeName
+        image: registry.k8s.io/sig-storage/hostpathplugin:v1.17.1
+        name: hostpath
+        ports:
+        - containerPort: 9898
+          name: healthz
+          protocol: TCP
+        securityContext:
+          privileged: true
+        volumeMounts:
+        - mountPath: /csi
+          name: socket-dir
+        - mountPath: /var/lib/kubelet/pods
+          mountPropagation: Bidirectional
+          name: mountpoint-dir
+        - mountPath: /var/lib/kubelet/plugins
+          mountPropagation: Bidirectional
+          name: plugins-dir
+        - mountPath: /csi-data-dir
+          name: csi-data-dir
+        - mountPath: /dev
+          name: dev-dir
+      - args:
+        - --v=5
+        - --csi-address=/csi/csi.sock
+        - --kubelet-registration-path=/var/lib/kubelet/plugins/csi-hostpath/csi.sock
+        env:
+        - name: KUBE_NODE_NAME
+          valueFrom:
+            fieldRef:
+              apiVersion: v1
+              fieldPath: spec.nodeName
+        image: registry.k8s.io/sig-storage/csi-node-driver-registrar:v2.18.1
+        name: node-driver-registrar
+        securityContext:
+          privileged: true
+        volumeMounts:
+        - mountPath: /csi
+          name: socket-dir
+        - mountPath: /registration
+          name: registration-dir
+        - mountPath: /csi-data-dir
+          name: csi-data-dir
+      - args:
+        - -v=5
+        - --csi-address=/csi/csi.sock
+        - --feature-gates=Topology=true
+        image: registry.k8s.io/sig-storage/csi-provisioner:v6.4.1
+        name: csi-provisioner
+        securityContext:
+          privileged: true
+        volumeMounts:
+        - mountPath: /csi
+          name: socket-dir
+      - args:
+        - -v=5
+        - --csi-address=/csi/csi.sock
+        image: registry.k8s.io/sig-storage/csi-snapshotter:v8.7.1
+        name: csi-snapshotter
+        securityContext:
+          privileged: true
+        volumeMounts:
+        - mountPath: /csi
+          name: socket-dir
+      serviceAccountName: csi
+      volumes:
+      - hostPath:
+          path: /var/lib/kubelet/plugins/csi-hostpath
+          type: DirectoryOrCreate
+        name: socket-dir
+      - hostPath:
+          path: /var/lib/kubelet/pods
+          type: DirectoryOrCreate
+        name: mountpoint-dir
+      - hostPath:
+          path: /var/lib/kubelet/plugins_registry
+          type: Directory
+        name: registration-dir
+      - hostPath:
+          path: /var/lib/kubelet/plugins
+          type: Directory
+        name: plugins-dir
+      - hostPath:
+          path: /var/lib/csi-hostpath-data/
+          type: DirectoryOrCreate
+        name: csi-data-dir
+      - hostPath:
+          path: /dev
+          type: Directory
+        name: dev-dir

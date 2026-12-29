@@ -5,5 +5,8 @@
         "controller",
         "kanister-tools"
     ],
+    "multi_arch_images": [
+        "kando"
+    ],
     "tag": "v9.99.9-dev"
 }

@@ -67,9 +67,10 @@ check_dependencies
 export TIMEOUT_WORKER_POD_READY="5"
 
 ## Split function and controller tests
-base_packages=$(go list ${TARGETS} | grep -v pkg/function | grep -v pkg/controller | xargs echo);
+base_packages=$(go list ${TARGETS} | grep -v pkg/function | grep -v pkg/controller | grep -v pkg/testing/helm | xargs echo);
 controller_packages=$(go list ${TARGETS}  | grep pkg/controller | xargs echo);
 functions_packages=$(go list ${TARGETS}  | grep pkg/function | xargs echo);
+helm_packages=$(go list ${TARGETS}  | grep pkg/testing/helm | xargs echo);
 
 TEST_CONTROLLER="${TEST_CONTROLLER:-true}"
 TEST_FUNCTIONS="${TEST_FUNCTIONS:-true}"
@@ -89,7 +90,25 @@ fi
 echo "Running tests:"
 echo "Test packages: '${test_packages}'"
 
-go test -v -timeout 30m -installsuffix "static" ${test_packages} -check.v ${GOCHECK_FILTER}
+run_tests() {
+    go test -v -timeout 30m -installsuffix "static" "$@" -check.v ${GOCHECK_FILTER}
+}
+
+failed=false
+if [ -n "${test_packages// /}" ]; then
+    run_tests ${test_packages} || failed=true
+fi
+# The Helm tests install the last release of Kanister. Its controller replaces the
+# CRDs of the cluster with its own, older ones. So these tests can't run at the
+# same time as tests that need the current CRDs.
+if [ ${TEST_BASE} == "true" ] && [ -n "${helm_packages}" ]; then
+    echo "Running the Helm tests: '${helm_packages}'"
+    run_tests ${helm_packages} || failed=true
+fi
+if [ ${failed} == "true" ]; then
+    echo "FAIL"
+    exit 1
+fi
 echo
 
 echo "PASS"

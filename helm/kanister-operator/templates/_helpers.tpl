@@ -163,3 +163,31 @@ Define a env variable for secureDefaultsForJobPods.
       value: {{ .Values.secureDefaultsForJobPods | quote }}
     {{- end }}
 {{- end -}}
+
+{{/*
+Access of the controller to what it manages itself
+*/}}
+{{- define "kanister-operator.ownRules" -}}
+- apiGroups:
+  - cr.kanister.io
+  resources:
+  - "*"
+  verbs:
+  - "*"
+- apiGroups:
+  - ""
+  resources:
+  - events
+  verbs:
+  - create
+{{- end -}}
+
+{{/*
+The controller as the subject of a binding
+*/}}
+{{- define "kanister-operator.subjects" -}}
+subjects:
+- kind: ServiceAccount
+  name: {{ template "kanister-operator.serviceAccountName" . }}
+  namespace: {{ .Release.Namespace }}
+{{- end -}}

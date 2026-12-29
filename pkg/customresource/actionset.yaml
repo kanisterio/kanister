@@ -115,6 +115,11 @@ spec:
                         description: Custom labels for the pods that are going to get created
                           by the action targeted by this ActionSet.
                         type: object
+                      jobNamespace:
+                        description: JobNamespace is where the job pods of functions such
+                          as StreamBackup run. It is either the backup namespace, which
+                          is the default, or the namespace of the object.
+                        type: string
                       podAnnotations:
                         additionalProperties:
                           type: string
@@ -260,6 +265,31 @@ spec:
                             type: string
                           reason:
                             type: string
+                          run:
+                            description: Run describes the job pod of the phase. Only functions such as StreamBackup set it.
+                            properties:
+                              operation:
+                                type: string
+                              podName:
+                                type: string
+                              namespace:
+                                type: string
+                              path:
+                                type: string
+                              startTime:
+                                type: string
+                                format: date-time
+                              endTime:
+                                type: string
+                                format: date-time
+                              reason:
+                                type: string
+                              exitCode:
+                                type: integer
+                                format: int32
+                              leftBehind:
+                                type: boolean
+                            type: object
                           progress:
                             properties:
                               progressPercent:
@@ -292,6 +322,31 @@ spec:
                               type: string
                             reason:
                               type: string
+                            run:
+                              description: Run describes the job pod of the phase. Only functions such as StreamBackup set it.
+                              properties:
+                                operation:
+                                  type: string
+                                podName:
+                                  type: string
+                                namespace:
+                                  type: string
+                                path:
+                                  type: string
+                                startTime:
+                                  type: string
+                                  format: date-time
+                                endTime:
+                                  type: string
+                                  format: date-time
+                                reason:
+                                  type: string
+                                exitCode:
+                                  type: integer
+                                  format: int32
+                                leftBehind:
+                                  type: boolean
+                              type: object
                             progress:
                               properties:
                                 progressPercent:

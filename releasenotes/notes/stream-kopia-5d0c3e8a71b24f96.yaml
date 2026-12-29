@@ -1,0 +1,11 @@
+---
+features:
+  - |
+    ``StreamBackup`` and ``StreamRestore`` can store backups in a Kopia repository
+    with ``format: kopia``, in object storage or through a Kopia server. The new
+    ``StreamDelete`` function deletes such a backup.
+fixes:
+  - |
+    A Kopia snapshot of a stream that broke, or of files that couldn't be read, is no
+    longer saved. Before, the operation failed, but the partial snapshot stayed in the
+    repository. This changes ``kando location push`` and ``kando stream push``.

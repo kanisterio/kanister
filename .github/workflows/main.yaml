@@ -89,8 +89,69 @@ jobs:
         nohup kubectl port-forward $POD_NAME 9000:9090 --namespace s3mock &
         sleep 5
       if: matrix.testSuite == 'test'
+    # The tests of job pods need a kando image of this code on the nodes.
+    - run: |
+        make kando-test-image KANDO_TEST_IMAGE="${TEST_KANDO_IMAGE}"
+        kind load docker-image "${TEST_KANDO_IMAGE}" --name chart-testing
+        echo "TEST_KANDO_IMAGE=${TEST_KANDO_IMAGE}" >> "${GITHUB_ENV}"
+      if: matrix.testSuite == 'test'
+      env:
+        TEST_KANDO_IMAGE: ghcr.io/kanisterio/kando:test
     ## We set LOCAL_S3MOCK to avoid issues with DNS in github action runniers
     - run: make ${{ matrix.testSuite }} LOCAL_S3MOCK=true
+  ## Runs demo/job-pods with images of this code, and the tests that need a cluster
+  job-pods:
+    name: job-pods (Kubernetes ${{ matrix.kubernetes }})
+    runs-on: ubuntu-24.04
+    needs: gomod
+    strategy:
+      fail-fast: false
+      matrix:
+        kubernetes: [v1.33.12, v1.37.0]
+    env:
+      KUBE_VERSION: ${{ matrix.kubernetes }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: demo/job-pods
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+    ## Sync go.mod and go.sum files from gomod job
+    - name: restore_gomod
+      run: echo "${{needs.gomod.outputs.gomod}}" > ../../go.mod
+    - name: restore_gosum
+      run: echo "${{needs.gomod.outputs.gosum}}" > ../../go.sum
+    - uses: helm/kind-action@1544676c07bb3570fcb70166beaa07c4528fd4aa # v1.15.1
+      with:
+        install_only: true
+    - name: Create the cluster
+      run: ./demo.sh up
+    - name: Go tests on the cluster
+      run: ./demo.sh tests 2>&1 | tee tests.log
+    - name: Demo
+      if: success() || failure()
+      run: ./demo.sh all 2>&1 | tee demo.log
+    - name: Summary
+      if: always()
+      run: |
+        touch tests.log demo.log
+        {
+          echo "## Go tests on Kubernetes ${KUBE_VERSION}"
+          echo '```text'
+          grep -E '^(PASS|FAIL|SKIP|PANIC|MISS) ' tests.log || echo "No results"
+          echo '```'
+          echo "## Transcript of the demo"
+          echo '```text'
+          sed 's/\x1b\[[0-9;]*m//g' demo.log
+          echo '```'
+        } >> "${GITHUB_STEP_SUMMARY}"
+    - name: State of the cluster
+      if: failure()
+      run: |
+        export KUBECONFIG="$PWD/build/kubeconfig"
+        kubectl get pods --all-namespaces --output wide || true
+        kubectl get events --all-namespaces --sort-by=.lastTimestamp | tail -n 50 || true
+        kubectl -n kanister logs deployment/kanister-kanister-operator --tail=100 || true
   build:
     runs-on: ubuntu-24.04
     needs: gomod
@@ -112,7 +173,7 @@ jobs:
     - run: make docs
   release:
     runs-on: ubuntu-24.04
-    needs: [lint, test, build, docs]
+    needs: [lint, test, job-pods, build, docs]
     if: github.ref_name == 'master' || startsWith(github.ref, 'refs/tags')
     permissions:
       packages: write

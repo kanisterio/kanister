@@ -54,6 +54,7 @@ func GetOpenAPIDefinitions(ref common.ReferenceCallback) map[string]common.OpenA
 		"github.com/kanisterio/kanister/pkg/apis/cr/v1alpha1.ObjectReference":      schema_pkg_apis_cr_v1alpha1_ObjectReference(ref),
 		"github.com/kanisterio/kanister/pkg/apis/cr/v1alpha1.Phase":                schema_pkg_apis_cr_v1alpha1_Phase(ref),
 		"github.com/kanisterio/kanister/pkg/apis/cr/v1alpha1.PhaseProgress":        schema_pkg_apis_cr_v1alpha1_PhaseProgress(ref),
+		"github.com/kanisterio/kanister/pkg/apis/cr/v1alpha1.PhaseRun":             schema_pkg_apis_cr_v1alpha1_PhaseRun(ref),
 		"github.com/kanisterio/kanister/pkg/apis/cr/v1alpha1.Profile":              schema_pkg_apis_cr_v1alpha1_Profile(ref),
 		"github.com/kanisterio/kanister/pkg/apis/cr/v1alpha1.ProfileList":          schema_pkg_apis_cr_v1alpha1_ProfileList(ref),
 		v1.AWSElasticBlockStoreVolumeSource{}.OpenAPIModelName():                   schema_k8sio_api_core_v1_AWSElasticBlockStoreVolumeSource(ref),
@@ -747,6 +748,13 @@ func schema_pkg_apis_cr_v1alpha1_ActionSpec(ref common.ReferenceCallback) common
 							},
 						},
 					},
+					"jobNamespace": {
+						SchemaProps: spec.SchemaProps{
+							Description: "JobNamespace is where the job pods of functions such as StreamBackup run. It is either the backup namespace that an admin has set up, which is the default, or the namespace of Object. Functions that take a namespace as an argument ignore it.",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
 				},
 				Required: []string{"name", "object", "preferredVersion", "podLabels", "podAnnotations"},
 			},
@@ -1083,13 +1091,20 @@ func schema_pkg_apis_cr_v1alpha1_BlueprintPhase(ref common.ReferenceCallback) co
 	return common.OpenAPIDefinition{
 		Schema: spec.Schema{
 			SchemaProps: spec.SchemaProps{
-				Description: "BlueprintPhase is a an individual unit of execution.",
+				Description: "BlueprintPhase is an individual unit of execution.",
 				Type:        []string{"object"},
 				Properties: map[string]spec.Schema{
 					"func": {
 						SchemaProps: spec.SchemaProps{
 							Description: "Func is the name of a registered Kanister function.",
 							Default:     "",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"if": {
+						SchemaProps: spec.SchemaProps{
+							Description: "If contains conditional expression in go template format. The phase function will be executed only if the expression evaluates to `true`. To maintain backwards compatibility, the function will be executed if this field is absent in the phase.",
 							Type:        []string{"string"},
 							Format:      "",
 						},
@@ -1488,12 +1503,25 @@ func schema_pkg_apis_cr_v1alpha1_Phase(ref common.ReferenceCallback) common.Open
 							Ref:         ref("github.com/kanisterio/kanister/pkg/apis/cr/v1alpha1.PhaseProgress"),
 						},
 					},
+					"reason": {
+						SchemaProps: spec.SchemaProps{
+							Description: "Reason shows why a phase skipped. It doesn't have significance in other phase states yet.",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"run": {
+						SchemaProps: spec.SchemaProps{
+							Description: "Run describes the job pod of the phase. Only functions such as StreamBackup set it.",
+							Ref:         ref("github.com/kanisterio/kanister/pkg/apis/cr/v1alpha1.PhaseRun"),
+						},
+					},
 				},
 				Required: []string{"name", "state"},
 			},
 		},
 		Dependencies: []string{
-			"github.com/kanisterio/kanister/pkg/apis/cr/v1alpha1.PhaseProgress"},
+			"github.com/kanisterio/kanister/pkg/apis/cr/v1alpha1.PhaseProgress", "github.com/kanisterio/kanister/pkg/apis/cr/v1alpha1.PhaseRun"},
 	}
 }
 
@@ -1550,6 +1578,82 @@ func schema_pkg_apis_cr_v1alpha1_PhaseProgress(ref common.ReferenceCallback) com
 						SchemaProps: spec.SchemaProps{
 							Description: "LastTransitionTime represents the last date time when the progress status was received.",
 							Ref:         ref(metav1.Time{}.OpenAPIModelName()),
+						},
+					},
+				},
+			},
+		},
+		Dependencies: []string{
+			metav1.Time{}.OpenAPIModelName()},
+	}
+}
+
+func schema_pkg_apis_cr_v1alpha1_PhaseRun(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "PhaseRun describes the job pod of a phase and why it failed.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"operation": {
+						SchemaProps: spec.SchemaProps{
+							Description: "Operation is what the job does, for example `backup` or `restore`.",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"podName": {
+						SchemaProps: spec.SchemaProps{
+							Description: "PodName is the name of the job pod.",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"namespace": {
+						SchemaProps: spec.SchemaProps{
+							Description: "Namespace is where the job pod runs.",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"path": {
+						SchemaProps: spec.SchemaProps{
+							Description: "Path is where the backup is stored, below the prefix of the Profile.",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"startTime": {
+						SchemaProps: spec.SchemaProps{
+							Description: "StartTime is when the run started.",
+							Ref:         ref(metav1.Time{}.OpenAPIModelName()),
+						},
+					},
+					"endTime": {
+						SchemaProps: spec.SchemaProps{
+							Description: "EndTime is when the run ended.",
+							Ref:         ref(metav1.Time{}.OpenAPIModelName()),
+						},
+					},
+					"reason": {
+						SchemaProps: spec.SchemaProps{
+							Description: "Reason is a fixed code that says why the run failed. It is empty for a run that succeeded or hasn't ended.",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"exitCode": {
+						SchemaProps: spec.SchemaProps{
+							Description: "ExitCode is the exit code of the container with the user's command.",
+							Type:        []string{"integer"},
+							Format:      "int32",
+						},
+					},
+					"leftBehind": {
+						SchemaProps: spec.SchemaProps{
+							Description: "LeftBehind is true if data at Path has to be removed.",
+							Type:        []string{"boolean"},
+							Format:      "",
 						},
 					},
 				},

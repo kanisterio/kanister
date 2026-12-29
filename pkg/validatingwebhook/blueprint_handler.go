@@ -29,7 +29,7 @@ func (b *BlueprintValidator) Handle(ctx context.Context, r admission.Request) ad
 		return admission.Denied(fmt.Sprintf("Invalid blueprint, %s\n", err.Error()))
 	}
 
-	return admission.Allowed("")
+	return admission.Allowed("").WithWarnings(validate.CredentialWarnings(bp)...)
 }
 
 // InjectDecoder injects the decoder.

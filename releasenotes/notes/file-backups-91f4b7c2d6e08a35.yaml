@@ -1,0 +1,7 @@
+---
+features:
+  - |
+    The new functions ``BackupVolume`` and ``RestoreVolume`` save the files on a volume
+    in a Kopia repository, from a CSI snapshot, and restore them to a new volume. They
+    are off by default. ``jobPods.fileBackups`` turns them on and gives the controller
+    access to the volume snapshots and persistent volumes of the cluster.

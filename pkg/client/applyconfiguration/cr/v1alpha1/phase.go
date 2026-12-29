@@ -35,6 +35,10 @@ type PhaseApplyConfiguration struct {
 	Output map[string]any `json:"output,omitempty"`
 	// Progress represents the phase execution progress.
 	Progress *PhaseProgressApplyConfiguration `json:"progress,omitempty"`
+	// Reason shows why a phase skipped. It doesn't have significance in other phase states yet.
+	Reason *string `json:"reason,omitempty"`
+	// Run describes the job pod of the phase. Only functions such as StreamBackup set it.
+	Run *PhaseRunApplyConfiguration `json:"run,omitempty"`
 }
 
 // PhaseApplyConfiguration constructs a declarative configuration of the Phase type for use with
@@ -78,5 +82,21 @@ func (b *PhaseApplyConfiguration) WithOutput(entries map[string]any) *PhaseApply
 // If called multiple times, the Progress field is set to the value of the last call.
 func (b *PhaseApplyConfiguration) WithProgress(value *PhaseProgressApplyConfiguration) *PhaseApplyConfiguration {
 	b.Progress = value
+	return b
+}
+
+// WithReason sets the Reason field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the Reason field is set to the value of the last call.
+func (b *PhaseApplyConfiguration) WithReason(value string) *PhaseApplyConfiguration {
+	b.Reason = &value
+	return b
+}
+
+// WithRun sets the Run field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the Run field is set to the value of the last call.
+func (b *PhaseApplyConfiguration) WithRun(value *PhaseRunApplyConfiguration) *PhaseApplyConfiguration {
+	b.Run = value
 	return b
 }

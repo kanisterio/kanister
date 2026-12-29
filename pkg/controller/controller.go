@@ -53,6 +53,7 @@ import (
 	"github.com/kanisterio/kanister/pkg/customresource"
 	"github.com/kanisterio/kanister/pkg/eventer"
 	"github.com/kanisterio/kanister/pkg/field"
+	"github.com/kanisterio/kanister/pkg/jobpod"
 	"github.com/kanisterio/kanister/pkg/log"
 	"github.com/kanisterio/kanister/pkg/param"
 	"github.com/kanisterio/kanister/pkg/progress"
@@ -77,6 +78,8 @@ type Controller struct {
 	recorder         record.EventRecorder
 	actionSetTombMap sync.Map
 	metrics          *metrics
+	// jobNamespaces has the namespaces where job pods have run.
+	jobNamespaces sync.Map
 }
 
 // New create controller for watching kanister custom resources created
@@ -119,6 +122,13 @@ func (c *Controller) StartWatch(ctx context.Context, namespace string) error {
 	c.dynClient = dynClient
 	c.osClient = osClient
 	c.recorder = eventer.NewEventRecorder(c.clientset, "Kanister Controller")
+
+	// This has to be done before new ActionSets are started, so that those can't
+	// be mistaken for interrupted ones.
+	if err := c.recoverRuns(ctx, namespace); err != nil {
+		log.Error().WithError(err).Print("Failed to look for interrupted ActionSets")
+	}
+	go c.deleteOldPods(ctx, oldPodsInterval)
 
 	for cr, o := range map[customresource.CustomResource]runtime.Object{
 		crv1alpha1.ActionSetResource: &crv1alpha1.ActionSet{},
@@ -454,6 +464,7 @@ func (c *Controller) runAction(ctx context.Context, t *tomb.Tomb, as *crv1alpha1
 		c.incrementActionSetResolutionCounterVec(ActionSetCounterVecLabelResFailure)
 		return err
 	}
+	tp.ActionSet = &param.ActionSetParams{Name: as.GetName(), Namespace: as.GetNamespace(), UID: string(as.GetUID()), Action: action.Name}
 	phases, err := kanister.GetPhases(*bp, action.Name, action.PreferredVersion, *tp)
 	if err != nil {
 		c.incrementActionSetResolutionCounterVec(ActionSetCounterVecLabelResFailure)
@@ -507,7 +518,7 @@ func (c *Controller) runAction(ctx context.Context, t *tomb.Tomb, as *crv1alpha1
 						log.Error().WithError(err)
 					}
 				}()
-				output, err = p.Exec(ctx, *bp, action.Name, *tp)
+				output, err = p.Exec(c.recordRuns(ctx, as, aIDX, p.Name(), tp), *bp, action.Name, *tp)
 				doneProgressTrack()
 			} else {
 				msg = fmt.Sprintf("Failed to init phase params: %#v:", as.Status.Actions[aIDX].Phases[i])
@@ -563,6 +574,10 @@ func (c *Controller) runAction(ctx context.Context, t *tomb.Tomb, as *crv1alpha1
 				return nil
 			}
 
+			if runErr := (*jobpod.RunError)(nil); errors.As(err, &runErr) {
+				c.logRunError(ctx, runErr, as)
+				return nil
+			}
 			if err != nil {
 				reason := fmt.Sprintf("ActionSetFailed Action: %s", as.Spec.Actions[aIDX].Name)
 				if msg == "" {
@@ -617,7 +632,7 @@ func (c *Controller) executeDeferPhase(ctx context.Context,
 	ctx = field.Context(ctx, consts.PhaseNameKey, as.Status.Actions[aIDX].DeferPhase.Name)
 	c.logAndSuccessEvent(ctx, fmt.Sprintf("Executing deferPhase %s", as.Status.Actions[aIDX].DeferPhase.Name), "Started deferPhase", as)
 
-	output, err := deferPhase.Exec(ctx, *bp, actionName, *tp)
+	output, err := deferPhase.Exec(c.recordRuns(ctx, as, aIDX, deferPhase.Name(), tp), *bp, actionName, *tp)
 	var rf func(*crv1alpha1.ActionSet) error
 	if err != nil {
 		rf = func(as *crv1alpha1.ActionSet) error {
@@ -648,6 +663,10 @@ func (c *Controller) executeDeferPhase(ctx context.Context,
 		return rErr
 	}
 
+	if runErr := (*jobpod.RunError)(nil); errors.As(err, &runErr) {
+		c.logRunError(ctx, runErr, as)
+		return err
+	}
 	if err != nil {
 		reason := fmt.Sprintf("ActionSetFailed Action: %s", as.Spec.Actions[aIDX].Name)
 		if msg == "" {

@@ -1,0 +1,29 @@
+# How such a backup looks today, for comparison. The image has to have the database
+# tools and the Kanister tools, and both the password and the storage credentials are
+# part of the command.
+apiVersion: cr.kanister.io/v1alpha1
+kind: Blueprint
+metadata:
+  name: postgres-before
+  namespace: kanister
+actions:
+  backup:
+    phases:
+    - func: KubeTask
+      name: dump
+      objects:
+        login: {kind: Secret, name: orders-db-backup, namespace: orders}
+      args:
+        namespace: "{{ .StatefulSet.Namespace }}"
+        image: ghcr.io/kanisterio/postgres-kanister-tools:0.121.0
+        command:
+        - bash
+        - -o
+        - errexit
+        - -o
+        - pipefail
+        - -c
+        - |
+          export PGPASSWORD='{{ index .Phases.dump.Secrets.login.Data "password" | toString }}'
+          pg_dump --host=orders --username=postgres |
+            kando location push --profile '{{ toJson .Profile }}' --path orders.sql -

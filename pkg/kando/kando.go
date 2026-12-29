@@ -69,6 +69,7 @@ func newRootCommand() *cobra.Command {
 	rootCmd.AddCommand(newChronicleCommand())
 	rootCmd.AddCommand(newStreamCommand())
 	rootCmd.AddCommand(newProcessCommand())
+	rootCmd.AddCommand(newJobCommand())
 	return rootCmd
 }
 

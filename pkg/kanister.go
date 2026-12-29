@@ -46,6 +46,13 @@ type Func interface {
 	Validate(map[string]any) error
 }
 
+// RawArgValidator is implemented by functions that restrict the use of templates in
+// their arguments. A Func receives rendered arguments, which don't show it.
+type RawArgValidator interface {
+	// ValidateRawArgs checks the arguments as they are in the Blueprint.
+	ValidateRawArgs(map[string]any) error
+}
+
 // Register allows Funcs to be referenced by User Defined YAMLs
 func Register(f Func) error {
 	version := *semver.MustParse(DefaultVersion)

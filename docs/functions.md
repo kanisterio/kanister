@@ -198,6 +198,153 @@ Example:
         cat /tmp/pipe-file
 ```
 
+### StreamBackup
+
+StreamBackup runs a backup command in an image of your choice and stores what the
+command writes. The image never gets the storage credentials. [Job pods](job-pods)
+describes the setup, the allowed fields and the reasons for failures.
+
+  | Argument       | Required | Type              | Description |
+  | -------------- | :------: | ----------------- | ----------- |
+  | path           | Yes      | string            | path of the backup, below the prefix of the Profile. Not used if `kopia.repositoryPath` is set. |
+  | format         | No       | string            | how the backup is stored: `object` (default) or `kopia` |
+  | kopia          | No       | map               | `repositoryPath` and `passwordSecret` of the [Kopia repository](job-pods#store-backups-with-kopia) |
+  | container      | Yes      | Container         | the image, command and inputs, with the field names of Kubernetes |
+  | stream         | No       | string            | how the command sends the data: `stdout` (default) or `socket` |
+  | pod            | No       | PodSpec           | scheduling, volumes and pull secrets, with the field names of Kubernetes |
+  | timeout        | No       | string            | longest time that the pod can run, such as `2h` |
+  | kandoResources | No       | ResourceRequirements | resources of the container that stores the data |
+  | podLabels      | No       | map[string]string | extra labels of the pod |
+  | podAnnotations | No       | map[string]string | extra annotations of the pod |
+
+Outputs:
+
+  | Output | Type   | Description |
+  | ------ | ------ | ----------- |
+  | path   | string | path of the backup, if `format` is `object` |
+  | size   | int    | size of the backup in bytes |
+  | repositoryPath | string | path of the repository, if `format` is `kopia` |
+  | kopiaSnapshot | string | description of the snapshot, if `format` is `kopia` |
+
+Example:
+
+``` yaml
+- func: StreamBackup
+  name: dump
+  args:
+    path: "mysql/{{ .StatefulSet.Name }}/{{ .Time }}.sql"
+    timeout: 2h
+    container:
+      image: mysql:8.4
+      command:
+      - mysqldump
+      - --defaults-extra-file=/etc/mysql-login/my.cnf
+      - --single-transaction
+      - --all-databases
+      securityContext: {runAsUser: 999}
+      volumeMounts:
+      - {name: login, mountPath: /etc/mysql-login, readOnly: true}
+    pod:
+      volumes:
+      - name: login
+        secret: {secretName: orders-mysql-backup}
+```
+
+### StreamRestore
+
+StreamRestore reads a backup of StreamBackup and gives it to a restore command. It
+has the same arguments. `stream` is `stdin` (default) or `socket`. With
+`format: kopia`, it also needs `kopia.snapshot`, which is the `kopiaSnapshot` output
+of the backup.
+
+If the backup can't be read completely, the command is stopped and the phase fails.
+
+``` yaml
+- func: StreamRestore
+  name: load
+  args:
+    path: "{{ .ArtifactsIn.dump.KeyValue.path }}"
+    timeout: 4h
+    container:
+      image: mysql:8.4
+      command: ["mysql", "--defaults-extra-file=/etc/mysql-login/my.cnf"]
+      securityContext: {runAsUser: 999}
+      volumeMounts:
+      - {name: login, mountPath: /etc/mysql-login, readOnly: true}
+    pod:
+      volumes:
+      - name: login
+        secret: {secretName: orders-mysql-restore}
+```
+
+Use the [LocationDelete](#locationdelete) function to delete the backup, or
+StreamDelete if it was stored with Kopia.
+
+### StreamDelete
+
+StreamDelete deletes a Kopia snapshot of StreamBackup, in a pod that has only the
+`kando` container. It succeeds if the snapshot doesn't exist.
+
+  | Argument | Required | Type   | Description |
+  | -------- | :------: | ------ | ----------- |
+  | format   | Yes      | string | has to be `kopia` |
+  | kopia    | Yes      | map    | `repositoryPath`, `passwordSecret` and `snapshot` |
+  | timeout  | No       | string | longest time that the pod can run, such as `10m` |
+
+``` yaml
+- func: StreamDelete
+  name: remove
+  args:
+    format: kopia
+    kopia:
+      repositoryPath: "{{ .ArtifactsIn.dump.KeyValue.repositoryPath }}"
+      snapshot: "{{ .ArtifactsIn.dump.KopiaSnapshot }}"
+      passwordSecret: {name: orders-kopia, key: password}
+```
+
+### BackupVolume
+
+BackupVolume saves the files on a volume of the app in a Kopia repository. It reads
+them from a snapshot, so the app keeps running. An admin has to
+[turn it on](job-pods#turn-file-backups-on).
+
+  | Argument       | Required | Type              | Description |
+  | -------------- | :------: | ----------------- | ----------- |
+  | volumeClaim    | Yes      | string            | `PersistentVolumeClaim` to back up, in the namespace of the app |
+  | snapshotClass  | Yes      | string            | `VolumeSnapshotClass` with the deletion policy `Delete` |
+  | runAs          | Yes      | map               | `user` and `group` that own the files, as numbers |
+  | kopia          | No       | map               | `repositoryPath` and `passwordSecret` of the [Kopia repository](job-pods#store-backups-with-kopia). Leave it out only if the Profile is for a Kopia server. |
+  | timeout        | No       | string            | longest time that the pod can run, such as `2h` |
+  | kandoResources | No       | ResourceRequirements | resources of the container that reads the files |
+  | podLabels      | No       | map[string]string | extra labels of the pod |
+  | podAnnotations | No       | map[string]string | extra annotations of the pod |
+
+Outputs:
+
+  | Output | Type   | Description |
+  | ------ | ------ | ----------- |
+  | size   | int    | size of the files in bytes |
+  | repositoryPath | string | path of the repository |
+  | kopiaSnapshot | string | description of the snapshot |
+
+[Job pods](job-pods#back-up-and-restore-files) has an example.
+
+### RestoreVolume
+
+RestoreVolume writes the files of a BackupVolume to a new volume in the namespace of
+the app. The function StreamDelete deletes such a backup.
+
+  | Argument       | Required | Type              | Description |
+  | -------------- | :------: | ----------------- | ----------- |
+  | volumeClaim    | Yes      | string            | `PersistentVolumeClaim` to create. It must not exist yet. |
+  | size           | Yes      | string            | size of the new volume, such as `50Gi` |
+  | storageClass   | No       | string            | `StorageClass` of the new volume. The default is the one of the cluster. |
+  | runAs          | Yes      | map               | `user` and `group` that own the files, as numbers |
+  | kopia          | Yes      | map               | `repositoryPath`, `passwordSecret` and `snapshot`. For a Kopia server, only `snapshot`. |
+
+It also has the arguments `timeout`, `kandoResources`, `podLabels` and
+`podAnnotations` of BackupVolume. The only output is `size`.
+
 ### ScaleWorkload
 
 ScaleWorkload is used to scale up or scale down a Kubernetes workload.

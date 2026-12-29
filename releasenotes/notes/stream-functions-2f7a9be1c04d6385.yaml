@@ -1,0 +1,25 @@
+---
+features:
+  - |
+    Added the ``StreamBackup`` and ``StreamRestore`` functions. They run a backup
+    tool in an image of the user, which never gets the storage credentials. See
+    ``docs/job-pods.md``.
+  - |
+    Added ``jobNamespace`` to the actions of an ActionSet, and ``run`` to the status
+    of a phase. ``run`` shows the pod, the path of the backup and a reason code.
+    ``kanctl create actionset`` has the flag ``--job-namespace``.
+  - |
+    Added the ``jobPods`` values to the Helm chart, for the namespace, limits and
+    defaults of these pods.
+  - |
+    Added the metrics ``kanister_job_runs_total`` and
+    ``kanister_last_good_backup_timestamp_seconds``.
+security:
+  - |
+    Added ``rbac.clusterWide.resources`` and ``rbac.clusterWide.volumes`` to the Helm
+    chart. They turn off access of the controller to all namespaces, for
+    installations that don't need it. Both are on by default.
+upgrade:
+  - |
+    The CRD of ActionSets has new fields. Apply the new CRDs if
+    ``controller.updateCRDs`` is ``false``.

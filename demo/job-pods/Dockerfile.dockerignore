@@ -1,0 +1,7 @@
+*
+!go.mod
+!go.sum
+!LICENSE
+!cmd
+!pkg
+!demo/job-pods/run-tests.sh

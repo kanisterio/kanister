@@ -1,0 +1,27 @@
+# What the backup admin creates: where backups go, and the password of the encrypted
+# repository. Only the namespace of Kanister has them.
+apiVersion: v1
+kind: Secret
+metadata: {name: orders-storage, namespace: kanister}
+stringData: {id: demo-storage-id, secret: demo-storage-secret}
+---
+apiVersion: v1
+kind: Secret
+metadata: {name: orders-kopia, namespace: kanister}
+stringData: {password: demo-repository-password}
+---
+apiVersion: cr.kanister.io/v1alpha1
+kind: Profile
+metadata: {name: orders-storage, namespace: kanister}
+location:
+  type: s3Compliant
+  bucket: demo-backups
+  region: us-east-1
+  endpoint: http://s3mock.s3mock.svc.cluster.local:9000
+credential:
+  type: keyPair
+  keyPair:
+    idField: id
+    secretField: secret
+    secret: {apiVersion: v1, kind: Secret, name: orders-storage, namespace: kanister}
+skipSSLVerify: false

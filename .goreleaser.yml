@@ -39,6 +39,30 @@ builds:
   env: *env
   goos: *goos
   goarch: *goarch
+# The programs for the kando image have no cgo, because that image has no
+# libraries. kando-pipe also has to run in any backup image.
+- id: kando-static
+  binary: kando
+  main: ./cmd/kando
+  ldflags: &static_ldflags
+  - -s -w
+    -X github.com/kanisterio/kanister/pkg/version.Version={{.Version}}
+    -X github.com/kanisterio/kanister/pkg/version.GitCommit={{.Commit}}
+    -X github.com/kanisterio/kanister/pkg/version.BuildDate={{.Date}}
+  env: &static_env
+  - GO111MODULE=on
+  - CGO_ENABLED=0
+  goos: *goos
+  goarch: &static_goarch
+  - amd64
+  - arm64
+- id: kando-pipe
+  binary: kando-pipe
+  main: ./cmd/kando-pipe
+  ldflags: *static_ldflags
+  env: *static_env
+  goos: *goos
+  goarch: *static_goarch
 dockers:
 - ids:
   - controller
@@ -65,6 +89,36 @@ dockers:
   dockerfile: 'docker/kanister-kubectl/Dockerfile'
   build_flag_templates:
   - "--build-arg=TOOLS_IMAGE=ghcr.io/kanisterio/kanister-tools:{{ .Tag }}"
+- ids:
+  - kando-static
+  - kando-pipe
+  goarch: amd64
+  image_templates:
+  - 'ghcr.io/kanisterio/kando:{{ .Tag }}-amd64'
+  dockerfile: 'docker/kando/Dockerfile'
+  use: buildx
+  build_flag_templates: &kando_build_flags
+  - "--pull"
+  - "--build-arg=kando_version={{ .Tag }}"
+  - "--platform=linux/{{ .Arch }}"
+  extra_files:
+  - 'LICENSE'
+- ids:
+  - kando-static
+  - kando-pipe
+  goarch: arm64
+  image_templates:
+  - 'ghcr.io/kanisterio/kando:{{ .Tag }}-arm64'
+  dockerfile: 'docker/kando/Dockerfile'
+  use: buildx
+  build_flag_templates: *kando_build_flags
+  extra_files:
+  - 'LICENSE'
+docker_manifests:
+- name_template: 'ghcr.io/kanisterio/kando:{{ .Tag }}'
+  image_templates:
+  - 'ghcr.io/kanisterio/kando:{{ .Tag }}-amd64'
+  - 'ghcr.io/kanisterio/kando:{{ .Tag }}-arm64'
 snapshot:
   name_template: '{{ .Tag }}'
 checksum:
@@ -77,4 +131,9 @@ changelog:
     - '^test:'
     - '^pre-release:'
 archives:
-  - allow_different_binary_count: true
+  # The static programs are only for the kando image.
+  - ids:
+    - kanctl
+    - kando
+    - controller
+    allow_different_binary_count: true

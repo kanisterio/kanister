@@ -91,6 +91,7 @@ updates:
       - "/docker/build"
       - "/docker/tools"
       - "/docker/controller"
+      - "/docker/kando"
       - "/docker/kanister-kubectl"
       - "/docker/postgres-kanister-tools"
 

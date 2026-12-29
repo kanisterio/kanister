@@ -40,4 +40,25 @@ push_images() {
    done
 }
 
+# Images for more than one processor type are built as TAG-ARCH, and joined here.
+push_multi_arch_images() {
+   images_file_path=$1
+
+   images=$(jq -r .multi_arch_images[] "${images_file_path}")
+
+   for i in ${images[@]}; do
+      for t in $TAG $COMMIT_SHA_TAG $SHORT_COMMIT_SHA_TAG; do
+         refs=()
+         for arch in amd64 arm64; do
+            docker tag $IMAGE_REGISTRY/$i:$TAG-$arch $IMAGE_REGISTRY/$i:$t-$arch
+            docker push $IMAGE_REGISTRY/$i:$t-$arch
+            refs+=($IMAGE_REGISTRY/$i:$t-$arch)
+         done
+         docker manifest create --amend $IMAGE_REGISTRY/$i:$t "${refs[@]}"
+         docker manifest push --purge $IMAGE_REGISTRY/$i:$t
+      done
+   done
+}
+
 push_images $PUBLISHED_IMAGES_NAME_PATH
+push_multi_arch_images $PUBLISHED_IMAGES_NAME_PATH

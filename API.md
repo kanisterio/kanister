@@ -544,6 +544,20 @@ string
 to be executed for this action</p>
 </td>
 </tr>
+<tr>
+<td>
+<code>jobNamespace</code><br/>
+<em>
+string
+</em>
+</td>
+<td>
+<p>JobNamespace is where the job pods of functions such as StreamBackup run.
+It is either the backup namespace that an admin has set up, which is the
+default, or the namespace of Object. Functions that take a namespace as an
+argument ignore it.</p>
+</td>
+</tr>
 </tbody>
 </table>
 <h3 id="cr/v1alpha1.ActionStatus">ActionStatus
@@ -1419,6 +1433,138 @@ map[string]interface{}
 </td>
 <td>
 <p>Output is the map of output artifacts produced by the Blueprint phase.</p>
+</td>
+</tr>
+<tr>
+<td>
+<code>run</code><br/>
+<em>
+<a href="#cr/v1alpha1.PhaseRun">
+PhaseRun
+</a>
+</em>
+</td>
+<td>
+<p>Run describes the job pod of the phase. Only functions such as StreamBackup set it.</p>
+</td>
+</tr>
+</tbody>
+</table>
+<h3 id="cr/v1alpha1.PhaseRun">PhaseRun
+</h3>
+<p>
+(<em>Appears on:</em>
+<a href="#cr/v1alpha1.Phase">Phase</a>)
+</p>
+<p>
+<p>PhaseRun describes a job pod that ran for a phase, and why it failed.</p>
+</p>
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>
+<code>operation</code><br/>
+<em>
+string
+</em>
+</td>
+<td>
+<p>Operation is what the job does, for example <code>backup</code> or <code>restore</code>.</p>
+</td>
+</tr>
+<tr>
+<td>
+<code>podName</code><br/>
+<em>
+string
+</em>
+</td>
+<td>
+<p>PodName is the name of the job pod.</p>
+</td>
+</tr>
+<tr>
+<td>
+<code>namespace</code><br/>
+<em>
+string
+</em>
+</td>
+<td>
+<p>Namespace is where the job pod runs.</p>
+</td>
+</tr>
+<tr>
+<td>
+<code>path</code><br/>
+<em>
+string
+</em>
+</td>
+<td>
+<p>Path is where the backup is stored, below the prefix of the Profile.</p>
+</td>
+</tr>
+<tr>
+<td>
+<code>startTime</code><br/>
+<em>
+Kubernetes meta/v1.Time
+</em>
+</td>
+<td>
+<p>StartTime is when the run started.</p>
+</td>
+</tr>
+<tr>
+<td>
+<code>endTime</code><br/>
+<em>
+Kubernetes meta/v1.Time
+</em>
+</td>
+<td>
+<p>EndTime is when the run ended.</p>
+</td>
+</tr>
+<tr>
+<td>
+<code>reason</code><br/>
+<em>
+string
+</em>
+</td>
+<td>
+<p>Reason is a fixed code that says why the run failed. It is empty for a run
+that succeeded or hasn&rsquo;t ended.</p>
+</td>
+</tr>
+<tr>
+<td>
+<code>exitCode</code><br/>
+<em>
+int32
+</em>
+</td>
+<td>
+<p>ExitCode is the exit code of the container with the user&rsquo;s command.</p>
+</td>
+</tr>
+<tr>
+<td>
+<code>leftBehind</code><br/>
+<em>
+bool
+</em>
+</td>
+<td>
+<p>LeftBehind is true if data at Path has to be removed.</p>
 </td>
 </tr>
 </tbody>

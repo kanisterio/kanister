@@ -158,12 +158,21 @@ format-vet: build-dirs
 	@$(MAKE) run CMD="./build/format-vet.sh $(SRC_DIRS)"
 
 go-test: build-dirs
-	@$(MAKE) run CMD="TEST_FILTER=$(TEST_FILTER) TEST_BASE=$(TEST_BASE) TEST_CONTROLLER=$(TEST_CONTROLLER) TEST_FUNCTIONS=$(TEST_FUNCTIONS) LOCAL_S3MOCK=$(LOCAL_S3MOCK) ./build/test.sh $(SRC_DIRS)"
+	@$(MAKE) run CMD="TEST_FILTER=$(TEST_FILTER) TEST_BASE=$(TEST_BASE) TEST_CONTROLLER=$(TEST_CONTROLLER) TEST_FUNCTIONS=$(TEST_FUNCTIONS) LOCAL_S3MOCK=$(LOCAL_S3MOCK) TEST_KANDO_IMAGE=$(TEST_KANDO_IMAGE) ./build/test.sh $(SRC_DIRS)"
 
 test: format-vet go-test
 
 test-race:
 	@$(MAKE) run CMD="CGO_ENABLED=1 go test -race -count=1 ./pkg/log"
+
+# Builds a kando image from the current code, for the tests of job pods. The
+# nodes of the test cluster need it, for example after `kind load docker-image`.
+# The build container can run as root, so it has to write all the files.
+KANDO_TEST_IMAGE ?= ghcr.io/kanisterio/kando:test
+.PHONY: kando-test-image
+kando-test-image: build-dirs
+	@$(MAKE) run CMD="CGO_ENABLED=0 GOARCH=$(ARCH) go build -buildvcs=false -o bin/kando-image/ ./cmd/kando ./cmd/kando-pipe && cp LICENSE bin/kando-image/"
+	@docker build --platform linux/$(ARCH) -t $(KANDO_TEST_IMAGE) -f docker/kando/Dockerfile bin/kando-image
 
 helm-test: build-dirs
 	@$(MAKE) run CMD="./build/helm-test.sh $(SRC_DIRS)"
