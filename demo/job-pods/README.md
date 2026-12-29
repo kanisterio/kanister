@@ -26,6 +26,9 @@ cd demo/job-pods
 ./demo.sh down   # Deletes the cluster
 ```
 
+In CI, `up` takes about 4 minutes, `all` about 3 and `tests` about 5. The first run on
+your computer takes longer if it has to download the images.
+
 To present it, run one scene at a time and let it wait for the Enter key before each
 command:
 
