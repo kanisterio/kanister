@@ -1,0 +1,4 @@
+---
+fixes:
+  - |
+    Data that is uploaded to S3 and S3-compatible stores, e.g. with ``kando location push -``, is now streamed as a multipart upload instead of being read into memory first. The memory used by an upload no longer grows with the size of the data. A single upload is limited to 625 GiB.

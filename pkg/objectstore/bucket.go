@@ -26,6 +26,7 @@ import (
 	awshttp "github.com/aws/aws-sdk-go-v2/aws/transport/http"
 	s3manager "github.com/aws/aws-sdk-go-v2/feature/s3/manager"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
+	s3managerv1 "github.com/aws/aws-sdk-go/service/s3/s3manager"
 	"github.com/graymeta/stow"
 	"github.com/kanisterio/errkit"
 
@@ -47,14 +48,15 @@ var _ Bucket = (*bucket)(nil)
 
 // bucket implements the Bucket functionality
 type bucket struct {
-	*directory                  // bucket is the root directory
-	container    stow.Container // stow bucket
-	location     stow.Location  // Authenticated stow handle
-	hostEndPoint string         // E.g., https://s3-us-west-2.amazonaws.com/bucket1
-	region       string         // E.g., us-west-2
+	*directory                         // bucket is the root directory
+	container    stow.Container        // stow bucket
+	location     stow.Location         // Authenticated stow handle
+	hostEndPoint string                // E.g., https://s3-us-west-2.amazonaws.com/bucket1
+	region       string                // E.g., us-west-2
+	s3Uploader   *s3managerv1.Uploader // Only set for S3 buckets
 }
 
-func newBucket(cfg ProviderConfig, c stow.Container, l stow.Location) *bucket {
+func newBucket(cfg ProviderConfig, secret *Secret, c stow.Container, l stow.Location) (Bucket, error) {
 	dir := &directory{
 		path: "/",
 	}
@@ -66,7 +68,14 @@ func newBucket(cfg ProviderConfig, c stow.Container, l stow.Location) *bucket {
 		region:       cfg.Region,
 	}
 	dir.bucket = bucket
-	return bucket
+	if cfg.Type == ProviderTypeS3 {
+		u, err := newS3Uploader(cfg, secret, c)
+		if err != nil {
+			return nil, err
+		}
+		bucket.s3Uploader = u
+	}
+	return bucket, nil
 }
 
 // CreateBucket creates the bucket. Bucket naming rules are provider dependent.
@@ -83,7 +92,7 @@ func (p *provider) CreateBucket(ctx context.Context, bucketName string) (Bucket,
 	if err != nil {
 		return nil, errkit.Wrap(err, fmt.Sprintf("failed to create bucket %s", bucketName))
 	}
-	return newBucket(cfg, c, l), nil
+	return newBucket(cfg, p.secret, c, l)
 }
 
 // GetBucket gets the handle for the specified bucket. Buckets are searched using prefix search;
@@ -101,7 +110,7 @@ func (p *provider) GetBucket(ctx context.Context, bucketName string) (Bucket, er
 	if err != nil {
 		return nil, errkit.Wrap(err, fmt.Sprintf("failed to get bucket %s", bucketName))
 	}
-	return newBucket(cfg, c, l), nil
+	return newBucket(cfg, p.secret, c, l)
 }
 
 // ListBuckets gets the handles of all the buckets.
@@ -117,7 +126,11 @@ func (p *provider) ListBuckets(ctx context.Context) (map[string]Bucket, error) {
 			if err != nil {
 				return err
 			}
-			buckets[c.ID()] = newBucket(p.config, c, l)
+			b, err := newBucket(p.config, p.secret, c, l)
+			if err != nil {
+				return err
+			}
+			buckets[c.ID()] = b
 			return nil
 		})
 	if err != nil {

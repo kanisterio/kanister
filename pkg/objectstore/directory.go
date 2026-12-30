@@ -239,9 +239,18 @@ func (d *directory) Put(ctx context.Context, name string, r io.Reader, size int6
 
 	objName := d.absPathName(name)
 
+	if d.bucket.s3Uploader != nil {
+		return s3Upload(ctx, d.bucket.s3Uploader, d.bucket.container.ID(), cloudName(objName), r, sTags)
+	}
+
+	metadata := make(map[string]interface{}, len(sTags))
+	for key, val := range sTags {
+		metadata[key] = val
+	}
+
 	// For versioned buckets, Put can return the new version name
 	// TODO: Support versioned buckets
-	_, err := d.bucket.container.Put(cloudName(objName), r, size, sTags)
+	_, err := d.bucket.container.Put(cloudName(objName), r, size, metadata)
 	return err
 }
 
@@ -295,8 +304,8 @@ func (d *directory) absPathName(name string) string {
 }
 
 // sanitizeTags replaces '/' with "-" in tag keys
-func sanitizeTags(tags map[string]string) map[string]interface{} {
-	cTags := make(map[string]interface{})
+func sanitizeTags(tags map[string]string) map[string]string {
+	cTags := make(map[string]string, len(tags))
 	for key, val := range tags {
 		cKey := strings.ReplaceAll(key, "/", "-")
 		cTags[cKey] = val
