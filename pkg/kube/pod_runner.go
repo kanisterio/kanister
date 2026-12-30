@@ -16,13 +16,21 @@ package kube
 
 import (
 	"context"
+	"time"
 
+	"github.com/jpillora/backoff"
 	"github.com/kanisterio/errkit"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/client-go/kubernetes"
 
 	"github.com/kanisterio/kanister/pkg/consts"
 	"github.com/kanisterio/kanister/pkg/field"
 	"github.com/kanisterio/kanister/pkg/log"
+	"github.com/kanisterio/kanister/pkg/poll"
+)
+
+const (
+	defaultStopPodTimeout = 5 * time.Minute
 )
 
 // PodRunner allows us to start / stop pod, write file to pod and execute command within it
@@ -34,24 +42,27 @@ type PodRunner interface {
 
 // podRunner implements PodRunner interface
 type podRunner struct {
-	pc PodController
+	pc                PodController
+	stopPodTimeout    time.Duration
+	stopPodBackoffMin time.Duration
+	stopPodBackoffMax time.Duration
 }
 
 // NewPodRunner returns a new PodRunner given Kubernetes Client and PodOptions
 func NewPodRunner(cli kubernetes.Interface, options *PodOptions) PodRunner {
 	return &podRunner{
-		pc: NewPodController(cli, options),
+		pc:             NewPodController(cli, options),
+		stopPodTimeout: defaultStopPodTimeout,
 	}
 }
 
 // NewPodRunnerWithPodController returns a new PodRunner given PodController object
 // This provides mechanism for passing fake PodControllerProcessor through PodController for testing purposes.
 func NewPodRunnerWithPodController(pc PodController) PodRunner {
-	r := &podRunner{
-		pc: pc,
+	return &podRunner{
+		pc:             pc,
+		stopPodTimeout: defaultStopPodTimeout,
 	}
-
-	return r
 }
 
 // Run will create a new Pod based on PodRunner contents and execute the given function
@@ -72,10 +83,34 @@ func (p *podRunner) Run(
 	ctx = field.Context(ctx, consts.ContainerNameKey, pod.Spec.Containers[0].Name)
 	go func() {
 		<-ctx.Done()
-		err := p.pc.StopPod(context.Background(), PodControllerInfiniteStopTime, int64(0))
-		if err != nil {
-			log.WithError(err).Print("Failed to delete pod", field.M{"PodName": pod.Name})
-		}
+		_ = p.stopPodWithRetry(pod.Name)
 	}()
 	return fn(ctx, p.pc)
+}
+
+func (p *podRunner) stopPodWithRetry(podName string) error {
+	timeout := p.stopPodTimeout
+	if timeout <= 0 {
+		timeout = defaultStopPodTimeout
+	}
+	stopCtx, stopCancel := context.WithTimeout(context.Background(), timeout)
+	defer stopCancel()
+
+	b := &backoff.Backoff{
+		Min: p.stopPodBackoffMin,
+		Max: p.stopPodBackoffMax,
+	}
+	err := poll.WaitWithBackoff(stopCtx, b, func(ctx context.Context) (bool, error) {
+		err := p.pc.StopPod(ctx, PodControllerInfiniteStopTime, int64(0))
+		if err == nil || apierrors.IsNotFound(err) {
+			return true, nil
+		}
+		log.WithError(err).Print("Failed to delete pod, retrying", field.M{"PodName": podName})
+		return false, nil
+	})
+	if err != nil {
+		log.WithError(err).Print("Failed to delete pod", field.M{"PodName": podName})
+		return err
+	}
+	return nil
 }
