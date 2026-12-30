@@ -22,6 +22,7 @@ import (
 	"math/rand"
 	"os"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"gopkg.in/check.v1"
@@ -318,5 +319,80 @@ func (s *LocationSuite) TestGetAzureSecret(c *check.C) {
 			c.Assert(secret.Azure.StorageAccount, check.Equals, tc.retAzSecret.StorageAccount)
 			c.Assert(secret.Azure.EnvironmentName, check.Equals, tc.retAzSecret.EnvironmentName)
 		}
+	}
+}
+
+// ReaderSuite holds the tests which don't need access to an object store.
+type ReaderSuite struct{}
+
+var _ = check.Suite(&ReaderSuite{})
+
+func (s *ReaderSuite) TestReaderSizeShortReads(c *check.C) {
+	const (
+		testBuffSize = 1024
+		blockSize    = 256
+	)
+	for _, tc := range []struct {
+		inputSize    int
+		expectedSize int64
+	}{
+		{inputSize: 0, expectedSize: 0},
+		{inputSize: 1, expectedSize: 0},
+		{inputSize: testBuffSize - 1, expectedSize: 0},
+		{inputSize: testBuffSize, expectedSize: buffSizeLimit},
+		{inputSize: testBuffSize + 1, expectedSize: buffSizeLimit},
+		{inputSize: 3*testBuffSize + 10, expectedSize: buffSizeLimit},
+	} {
+		input := make([]byte, tc.inputSize)
+		_, err := rand.New(rand.NewSource(1)).Read(input)
+		c.Assert(err, check.IsNil)
+
+		for name, in := range map[string]io.Reader{
+			"full reads":     bytes.NewReader(input),
+			"one byte reads": iotest.OneByteReader(bytes.NewReader(input)),
+			"half reads":     iotest.HalfReader(bytes.NewReader(input)),
+			"data with EOF":  iotest.DataErrReader(bytes.NewReader(input)),
+		} {
+			comment := check.Commentf("%s, input size %d", name, tc.inputSize)
+			r, size, err := readerSize(in, testBuffSize)
+			c.Assert(err, check.IsNil, comment)
+			c.Check(size, check.Equals, tc.expectedSize, comment)
+
+			// Read the way stow uploads blocks to Azure: one Read call per block,
+			// discarding any data returned together with io.EOF.
+			var got []byte
+			blocks := 0
+			buf := make([]byte, blockSize)
+			for {
+				n, err := r.Read(buf)
+				if err == io.EOF {
+					break
+				}
+				c.Assert(err, check.IsNil, comment)
+				got = append(got, buf[:n]...)
+				blocks++
+			}
+			c.Check(bytes.Equal(got, input), check.Equals, true, comment)
+			c.Check(blocks, check.Equals, (tc.inputSize+blockSize-1)/blockSize, comment)
+		}
+	}
+}
+
+func (s *ReaderSuite) TestReaderSizeReadError(c *check.C) {
+	const testBuffSize = 1024
+	// io.ErrUnexpectedEOF from the source means that the data is incomplete,
+	// so it must not be mistaken for the end of the stream.
+	for _, readErr := range []error{io.ErrClosedPipe, io.ErrUnexpectedEOF} {
+		// Error before the first buffer is full
+		in := io.MultiReader(bytes.NewReader(make([]byte, 10)), iotest.ErrReader(readErr))
+		_, _, err := readerSize(in, testBuffSize)
+		c.Check(err, check.Equals, readErr)
+
+		// Error after the first buffer is full
+		in = io.MultiReader(bytes.NewReader(make([]byte, testBuffSize+10)), iotest.ErrReader(readErr))
+		r, _, err := readerSize(in, testBuffSize)
+		c.Assert(err, check.IsNil)
+		_, err = io.ReadAll(r)
+		c.Check(err, check.Equals, readErr)
 	}
 }

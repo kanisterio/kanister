@@ -144,9 +144,7 @@ func writeData(ctx context.Context, pType objectstore.ProviderType, profile para
 // readerSize checks if data size is greater than buffSize i.e the max size of an object that can be Put to Azure container in a single request
 // If size >= buffSize, return buffer size to enable multipart upload, otherwise return 0 buffersize.
 func readerSize(in io.Reader, buffSize int64) (io.Reader, int64, error) {
-	var n int64
-	var err error
-	var r io.Reader
+	in = &fullReader{r: in}
 
 	// Read first buffSize bytes into buffer
 	buf := make([]byte, buffSize)
@@ -155,16 +153,41 @@ func readerSize(in io.Reader, buffSize int64) (io.Reader, int64, error) {
 		return nil, 0, err
 	}
 
-	// If first buffSize bytes are read successfully, that means the data size >= buffSize
-	if int64(m) == buffSize {
-		r = io.MultiReader(bytes.NewReader(buf), in)
-		n = buffSizeLimit
-	} else {
-		buf = buf[:m]
-		r = bytes.NewReader(buf)
+	// The data ended before filling the buffer, so it fits in a single request
+	if int64(m) < buffSize {
+		return bytes.NewReader(buf[:m]), 0, nil
 	}
 
-	return r, n, nil
+	// If first buffSize bytes are read successfully, that means the data size >= buffSize
+	return &fullReader{r: io.MultiReader(bytes.NewReader(buf), in)}, buffSizeLimit, nil
+}
+
+// fullReader wraps a reader so that each Read fills the given buffer unless the
+// data ends or an error occurs. Readers such as pipes return only the data which
+// is available, but the Azure upload in stow turns each Read into one block and
+// a blob can only have 50,000 blocks.
+//
+// io.EOF is only returned when there is no data left, as stow discards data
+// returned together with io.EOF.
+//
+// This doesn't use io.ReadFull because it returns io.ErrUnexpectedEOF for a short
+// read, which can't be told apart from the same error returned by the source.
+type fullReader struct {
+	r   io.Reader
+	err error
+}
+
+func (f *fullReader) Read(p []byte) (int, error) {
+	n := 0
+	for n < len(p) && f.err == nil {
+		var m int
+		m, f.err = f.r.Read(p[n:])
+		n += m
+	}
+	if n > 0 && f.err == io.EOF {
+		return n, nil
+	}
+	return n, f.err
 }
 
 func deleteData(ctx context.Context, pType objectstore.ProviderType, profile param.Profile, path string) error {
