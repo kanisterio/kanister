@@ -1,4 +1,4 @@
-FROM couchbase:enterprise-8.0.3@sha256:992138aa1b546f41e0d823f1bd64676868106579e14cbc02dbb5d65bdcfcc334
+FROM couchbase:enterprise-8.0.5@sha256:6ee462e0940817c3dfcb42a0d0145165651036517f307b4d5c01a400bddca890
 
 LABEL maintainer="Kanister maintainers<kanister.maintainers@veeam.com>"
 
