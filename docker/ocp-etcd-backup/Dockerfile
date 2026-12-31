@@ -15,7 +15,7 @@
 # kubectl is matched to the cluster Kubernetes version (OCP 4.18 = k8s 1.31).
 ARG KUBECTL_VERSION=v1.31.6
 
-FROM quay.io/coreos/etcd:v3.7.4@sha256:641c8cb2492aedf4c693b20029a56f325f9b18754bb7dc9f6eac22c99786228c AS etcd-src
+FROM quay.io/coreos/etcd:v3.7.5@sha256:9d4c55d4ff7ba40f5571860249f505982eedbc35e8e652bc3e986d6e2cb09275 AS etcd-src
 
 FROM registry.access.redhat.com/ubi9/ubi-minimal:latest@sha256:969c614c9128a36df6652a1b2a4e8cd20f3bb8ee0e95b4a2942389d374e82d74
 ARG KUBECTL_VERSION
