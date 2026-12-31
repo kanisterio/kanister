@@ -1,0 +1,4 @@
+---
+fixes:
+  - |
+    ``kando location pull`` and ``kando chronicle pull`` to an existing file now leave only the pulled data in it. When the file was longer than the download, its old tail was left after the new data.

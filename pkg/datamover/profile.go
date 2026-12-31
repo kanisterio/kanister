@@ -16,6 +16,7 @@ package datamover
 
 import (
 	"context"
+	"io"
 
 	"github.com/kanisterio/errkit"
 
@@ -46,11 +47,9 @@ func (p *Profile) Pull(ctx context.Context, sourcePath, destinationPath string) 
 		}
 		return kopiaLocationPull(ctx, kopiaSnap.ID, destinationPath, sourcePath, p.profile.Credential.KopiaServerSecret.Password)
 	}
-	target, err := targetWriter(sourcePath)
-	if err != nil {
-		return err
-	}
-	return locationPull(ctx, p.profile, destinationPath, target)
+	return PullToTarget(sourcePath, func(target io.Writer) error {
+		return locationPull(ctx, p.profile, destinationPath, target)
+	})
 }
 
 func (p *Profile) Push(ctx context.Context, sourcePath, destinationPath string) error {

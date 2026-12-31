@@ -31,11 +31,36 @@ const (
 	usePipeParam = `-`
 )
 
-func targetWriter(target string) (io.Writer, error) {
-	if target != usePipeParam {
-		return os.OpenFile(target, os.O_RDWR|os.O_CREATE, 0755)
+// PullToTarget runs pull with the target file, or with stdout if the target is
+// "-". A longer file that is already there is cut to the pulled data, but only
+// after the pull is done, so a pull that fails before its first byte leaves the
+// file as it was.
+func PullToTarget(target string, pull func(io.Writer) error) error {
+	if target == usePipeParam {
+		return pull(os.Stdout)
 	}
-	return os.Stdout, nil
+	f, err := os.OpenFile(target, os.O_RDWR|os.O_CREATE, 0755)
+	if err != nil {
+		return err
+	}
+	defer f.Close() //nolint:errcheck
+	if err := pull(f); err != nil {
+		return err
+	}
+	fi, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	// Pipes and devices have no old content, and /dev/stdout can be a file that
+	// other commands write to as well
+	if stdout, err := os.Stdout.Stat(); !fi.Mode().IsRegular() || (err == nil && os.SameFile(fi, stdout)) {
+		return nil
+	}
+	size, err := f.Seek(0, io.SeekCurrent)
+	if err != nil {
+		return err
+	}
+	return f.Truncate(size)
 }
 
 func locationPull(ctx context.Context, p *param.Profile, path string, target io.Writer) error {
