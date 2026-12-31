@@ -413,7 +413,7 @@ Arguments:
   | Argument             | Required | Type    | Description |
   | -------------------- | :------: | ------- | ----------- |
   | namespace            | Yes      | string  | namespace in which to execute |
-  | pods                 | No       | string  | pods in which to execute (by default runs on all the pods) |
+  | pods                 | No       | string  | pods in which to execute (by default runs on the running pods of the workload, and fails if there are none or if some of the pods of a StatefulSet are not running) |
   | container            | Yes      | string  | container in which to execute |
   | includePath          | Yes      | string  | path of the data to be backed up |
   | backupArtifactPrefix | Yes      | string  | path to store the backup on the object store appended by pod name later |
@@ -547,7 +547,7 @@ file system that supports concurrent access.
   | image                | Yes      | string                  | image to be used for running restore |
   | backupArtifactPrefix | Yes      | string                  | path to the backup on the object store |
   | restorePath          | No       | string                  | path where data is restored |
-  | pods                 | No       | string                  | pods to which the volumes are attached |
+  | pods                 | No       | string                  | pods to which the volumes are attached (by default the pods of the workload, which have to be running when the action starts). The backup needs to have data for each of them |
   | encryptionKey        | No       | string                  | encryption key to be used during backups |
   | backupInfo           | Yes      | string                  | snapshot info generated as output in BackupDataAll function |
   | insecureTLS          | No       | bool                    | enables insecure connection for data mover |

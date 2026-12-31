@@ -23,6 +23,7 @@ import (
 
 	"github.com/kanisterio/errkit"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/client-go/kubernetes"
 
 	kanister "github.com/kanisterio/kanister/pkg"
@@ -111,25 +112,54 @@ func (b *backupDataAllFunc) Exec(ctx context.Context, tp param.TemplateParams, a
 
 	backupArtifactPrefix = ResolveArtifactPrefix(backupArtifactPrefix, tp.Profile)
 
+	ps, err := backupDataAllPods(pods, tp)
+	if err != nil {
+		return nil, err
+	}
+
 	cli, err := kube.NewClient()
 	if err != nil {
 		return nil, errkit.Wrap(err, "Failed to create Kubernetes client")
 	}
-	var ps []string
-	if pods == "" {
-		switch {
-		case tp.Deployment != nil:
-			ps = tp.Deployment.Pods
-		case tp.StatefulSet != nil:
-			ps = tp.StatefulSet.Pods
-		default:
-			return nil, errkit.New("Failed to get pods")
-		}
-	} else {
-		ps = strings.Fields(pods)
-	}
 	ctx = field.Context(ctx, consts.ContainerNameKey, container)
 	return backupDataAll(ctx, cli, namespace, ps, container, backupArtifactPrefix, includePath, encryptionKey, insecureTLS, tp)
+}
+
+// backupDataAllPods returns the pods to back up. When the `pods` argument is
+// not set, these are the running pods of the workload, so it returns an error if
+// a StatefulSet should have more.
+func backupDataAllPods(podsArg string, tp param.TemplateParams) ([]string, error) {
+	var ps []string
+	switch {
+	case podsArg != "":
+		ps = strings.Fields(podsArg)
+	case tp.Deployment != nil:
+		ps = tp.Deployment.Pods
+	case tp.StatefulSet != nil:
+		ps = tp.StatefulSet.Pods
+	default:
+		return nil, errkit.New("Failed to get pods")
+	}
+	if len(ps) == 0 {
+		return nil, errkit.New("No pods to back up: the workload had no running pods when the action started")
+	}
+	if replicas := statefulSetReplicas(tp); podsArg == "" && int64(len(ps)) < replicas {
+		return nil, errkit.New(fmt.Sprintf(
+			"Only %d of %d pods were running when the action started: %s. Set the %s argument to back up only some of the pods",
+			len(ps), replicas, strings.Join(ps, " "), BackupDataAllPodsArg))
+	}
+	return ps, nil
+}
+
+// statefulSetReplicas returns how many pods a StatefulSet should have, and 0 for
+// any other workload. The pods of a Deployment mount the same volumes, and in a
+// rolling update the template params leave out the ones of the older revision.
+func statefulSetReplicas(tp param.TemplateParams) int64 {
+	if tp.StatefulSet == nil {
+		return 0
+	}
+	replicas, _, _ := unstructured.NestedInt64(tp.Object, "spec", "replicas")
+	return replicas
 }
 
 func (*backupDataAllFunc) RequiredArgs() []string {

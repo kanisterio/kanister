@@ -18,6 +18,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -107,6 +109,34 @@ func validateAndGetRestoreAllOptArgs(args map[string]interface{}, tp param.Templ
 	return restorePath, encryptionKey, ps, insecureTLS, podOverride, err
 }
 
+// validateRestoreAllPods returns an error, before any volume is touched, if the
+// restore would fail for a pod or leave one out without saying so.
+func validateRestoreAllPods(args map[string]interface{}, pods []string, backupInfo map[string]BackupInfo, tp param.TemplateParams) error {
+	if len(pods) == 0 {
+		return errkit.New("No pods to restore: the workload had no running pods when the action started. Scale it up before running the restore")
+	}
+	unsaved := slices.DeleteFunc(slices.Clone(pods), func(pod string) bool { return backupInfo[pod].BackupID != "" })
+	if len(unsaved) != 0 {
+		return errkit.New(fmt.Sprintf(
+			"The backup has no data for pods: %s. It has data for: %s. Nothing was restored",
+			strings.Join(unsaved, " "), strings.Join(slices.Sorted(maps.Keys(backupInfo)), " ")))
+	}
+	var podsArg string
+	if err := OptArg(args, RestoreDataAllPodsArg, &podsArg, ""); err != nil {
+		return err
+	}
+	if podsArg != "" || int64(len(pods)) >= statefulSetReplicas(tp) {
+		return nil
+	}
+	missing := slices.DeleteFunc(slices.Sorted(maps.Keys(backupInfo)), func(pod string) bool { return slices.Contains(pods, pod) })
+	if len(missing) != 0 {
+		return errkit.New(fmt.Sprintf(
+			"Pods in the backup were not running when the action started: %s. Start them before running the restore, or set the %s argument to restore only some of the pods",
+			strings.Join(missing, " "), RestoreDataAllPodsArg))
+	}
+	return nil
+}
+
 func (r *restoreDataAllFunc) Exec(ctx context.Context, tp param.TemplateParams, args map[string]interface{}) (map[string]interface{}, error) {
 	// Set progress percent
 	r.progressPercent = progress.StartedPercent
@@ -158,14 +188,17 @@ func (r *restoreDataAllFunc) Exec(ctx context.Context, tp param.TemplateParams, 
 	if err = ValidateProfile(tp.Profile); err != nil {
 		return nil, err
 	}
-	cli, err := kube.NewClient()
-	if err != nil {
-		return nil, errkit.Wrap(err, "Failed to create Kubernetes client")
-	}
 	input := make(map[string]BackupInfo)
 	err = json.Unmarshal([]byte(backupInfo), &input)
 	if err != nil {
 		return nil, errkit.Wrap(err, "Could not decode JSON data")
+	}
+	if err = validateRestoreAllPods(args, pods, input, tp); err != nil {
+		return nil, err
+	}
+	cli, err := kube.NewClient()
+	if err != nil {
+		return nil, errkit.Wrap(err, "Failed to create Kubernetes client")
 	}
 	var chanLen = len(pods)
 	errChan := make(chan error, chanLen)
