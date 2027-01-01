@@ -32,7 +32,7 @@ jobs:
           package_json_file: docs/package.json
           version: 8
       - name: Setup Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v4
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v4
         with:
           node-version: 20
       - name: Setup Pages
@@ -46,7 +46,7 @@ jobs:
           pnpm docs:build
         working-directory: ./docs
       - name: Upload artifact
-        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v3
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v3
         with:
           path: docs/.vitepress/dist
           name: docs
