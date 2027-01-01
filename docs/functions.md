@@ -413,12 +413,13 @@ Arguments:
   | Argument             | Required | Type    | Description |
   | -------------------- | :------: | ------- | ----------- |
   | namespace            | Yes      | string  | namespace in which to execute |
-  | pods                 | No       | string  | pods in which to execute (by default runs on all the pods) |
+  | pods                 | No       | string  | pods in which to execute (by default runs on the pods of the workload that are running when the action starts) |
   | container            | Yes      | string  | container in which to execute |
   | includePath          | Yes      | string  | path of the data to be backed up |
   | backupArtifactPrefix | Yes      | string  | path to store the backup on the object store appended by pod name later |
   | encryptionKey        | No       | string  | encryption key to be used for backups |
   | insecureTLS          | No       | bool    | enables insecure connection for data mover |
+  | failOnMissingPods    | No       | bool    | whether the phase should fail if the workload has no running pods, or if some of the pods of a StatefulSet are not running and `pods` is not set (default is `false`). If `false`, the backup leaves those pods out and only logs a warning |
 
 Outputs:
 
@@ -547,13 +548,14 @@ file system that supports concurrent access.
   | image                | Yes      | string                  | image to be used for running restore |
   | backupArtifactPrefix | Yes      | string                  | path to the backup on the object store |
   | restorePath          | No       | string                  | path where data is restored |
-  | pods                 | No       | string                  | pods to which the volumes are attached |
+  | pods                 | No       | string                  | pods to which the volumes are attached (by default the pods of the workload that are running when the action starts). The backup needs to have data for each of them |
   | encryptionKey        | No       | string                  | encryption key to be used during backups |
   | backupInfo           | Yes      | string                  | snapshot info generated as output in BackupDataAll function |
   | insecureTLS          | No       | bool                    | enables insecure connection for data mover |
   | podOverride          | No       | map[string]interface{} | specs to override default pod specs with |
   | podAnnotations       | No       | map[string]string       | custom annotations for the temporary pod that gets created |
   | podLabels            | No       | map[string]string       | custom labels for the temporary pod that gets created |
+  | failOnMissingPods    | No       | bool                    | whether the phase should fail if the workload has no running pods when the action starts, or if a StatefulSet has fewer running pods than `spec.replicas`, a pod that is in the backup is not running and `pods` is not set (default is `false`). If `false`, the restore leaves those pods out and only logs a warning. A pod to restore that has no data in the backup fails the phase first, whatever the value |
 
 ::: tip NOTE
 
@@ -562,6 +564,15 @@ The *image* argument requires the use of
 the required tools to restore data from the object store. Between the
 *pod* and *volumes* arguments, exactly one
 argument must be specified.
+:::
+
+::: tip NOTE
+
+The pods are listed once, when the action starts. Without
+`failOnMissingPods`, a restore of a workload that is already scaled to 0
+restores nothing and the phase still completes. The argument can also be
+set from the ActionSet, through
+[Options](templates.md#options): <code v-pre>failOnMissingPods: '{{ index .Options "failOnMissingPods" | default "false" }}'</code>.
 :::
 
 Example:
@@ -588,6 +599,7 @@ Artifact provided by BackupDataAll function.
     image: ghcr.io/kanisterio/kanister-tools:0.110.0
     backupArtifactPrefix: s3-bucket/path/artifactPrefix
     backupInfo: "{{ .ArtifactsIn.params.KeyValue.backupInfo }}"
+    failOnMissingPods: true
     podAnnotations:
       annKey: annValue
     podLabels:
