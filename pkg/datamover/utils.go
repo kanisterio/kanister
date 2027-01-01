@@ -31,11 +31,53 @@ const (
 	usePipeParam = `-`
 )
 
-func targetWriter(target string) (io.Writer, error) {
-	if target != usePipeParam {
-		return os.OpenFile(target, os.O_RDWR|os.O_CREATE, 0755)
+// PullToTarget runs pull with the target file, or with stdout if the target is
+// "-". A longer file that is already there is cut to the pulled data, but only
+// after the pull is done, so a pull that fails before its first byte leaves the
+// file as it was. It is exported for kando's chronicle pull command.
+func PullToTarget(target string, pull func(io.Writer) error) error {
+	if target == usePipeParam {
+		return pull(os.Stdout)
 	}
-	return os.Stdout, nil
+	f, err := os.OpenFile(target, os.O_RDWR|os.O_CREATE, 0755)
+	if err != nil {
+		return err
+	}
+	defer f.Close() //nolint:errcheck
+	cut, err := cutAfterPull(f)
+	if err != nil {
+		return err
+	}
+	if err := pull(f); err != nil {
+		return err
+	}
+	if !cut {
+		return nil
+	}
+	size, err := f.Seek(0, io.SeekCurrent)
+	if err != nil {
+		return err
+	}
+	return f.Truncate(size)
+}
+
+// cutAfterPull reports whether f has to be cut to the pulled data. Pipes and
+// devices have no old content, and /dev/stdout can be a file that other
+// commands write to as well. If stdout can't be described there is no telling
+// whether f is that file, so this fails before the pull writes anything.
+func cutAfterPull(f *os.File) (bool, error) {
+	fi, err := f.Stat()
+	if err != nil {
+		return false, err
+	}
+	if !fi.Mode().IsRegular() {
+		return false, nil
+	}
+	stdout, err := os.Stdout.Stat()
+	if err != nil {
+		return false, errkit.Wrap(err, "failed to describe file stdout")
+	}
+	return !os.SameFile(fi, stdout), nil
 }
 
 func locationPull(ctx context.Context, p *param.Profile, path string, target io.Writer) error {
