@@ -53,6 +53,8 @@ const (
 	RestoreDataAllEncryptionKeyArg = "encryptionKey"
 	// RestoreDataAllBackupInfo provides backup info required for restore
 	RestoreDataAllBackupInfo = "backupInfo"
+	// RestoreDataAllFailOnMissingPodsArg tells whether the phase fails when pods in the backup are left out of the restore
+	RestoreDataAllFailOnMissingPodsArg = BackupDataAllFailOnMissingPodsArg
 )
 
 func init() {
@@ -110,10 +112,24 @@ func validateAndGetRestoreAllOptArgs(args map[string]interface{}, tp param.Templ
 }
 
 // validateRestoreAllPods returns an error, before any volume is touched, if the
-// restore would fail for a pod or leave one out without saying so.
-func validateRestoreAllPods(args map[string]interface{}, pods []string, backupInfo map[string]BackupInfo, tp param.TemplateParams) error {
+// backup has no data for a pod it is asked to restore. That check comes first
+// and does not depend on failOnMissingPods. Then, if there are no pods, or if
+// the pods argument is not set, a StatefulSet has fewer running pods than it
+// should and a pod in the backup is not running, it returns an error or logs a
+// warning, as the failOnMissingPods argument says.
+func validateRestoreAllPods(ctx context.Context, args map[string]interface{}, pods []string, backupInfo map[string]BackupInfo, tp param.TemplateParams) error {
+	var podsArg string
+	var failOnMissingPods bool
+	if err := OptArg(args, RestoreDataAllPodsArg, &podsArg, ""); err != nil {
+		return err
+	}
+	if err := OptArg(args, RestoreDataAllFailOnMissingPodsArg, &failOnMissingPods, dataAllFailOnMissingPodsDefault); err != nil {
+		return err
+	}
 	if len(pods) == 0 {
-		return errkit.New("No pods to restore: the workload had no running pods when the action started. Scale it up before running the restore")
+		return missingPods(ctx, failOnMissingPods,
+			"No pods to restore: the workload had no running pods when the action started",
+			"Scale it up before running the restore")
 	}
 	unsaved := slices.DeleteFunc(slices.Clone(pods), func(pod string) bool { return backupInfo[pod].BackupID != "" })
 	if len(unsaved) != 0 {
@@ -121,18 +137,14 @@ func validateRestoreAllPods(args map[string]interface{}, pods []string, backupIn
 			"The backup has no data for pods: %s. It has data for: %s. Nothing was restored",
 			strings.Join(unsaved, " "), strings.Join(slices.Sorted(maps.Keys(backupInfo)), " ")))
 	}
-	var podsArg string
-	if err := OptArg(args, RestoreDataAllPodsArg, &podsArg, ""); err != nil {
-		return err
-	}
 	if podsArg != "" || int64(len(pods)) >= statefulSetReplicas(tp) {
 		return nil
 	}
 	missing := slices.DeleteFunc(slices.Sorted(maps.Keys(backupInfo)), func(pod string) bool { return slices.Contains(pods, pod) })
 	if len(missing) != 0 {
-		return errkit.New(fmt.Sprintf(
-			"Pods in the backup were not running when the action started: %s. Start them before running the restore, or set the %s argument to restore only some of the pods",
-			strings.Join(missing, " "), RestoreDataAllPodsArg))
+		return missingPods(ctx, failOnMissingPods,
+			"Pods in the backup were not running when the action started: "+strings.Join(missing, " "),
+			fmt.Sprintf("Start them before running the restore, or set the %s argument to restore only some of the pods", RestoreDataAllPodsArg))
 	}
 	return nil
 }
@@ -193,7 +205,7 @@ func (r *restoreDataAllFunc) Exec(ctx context.Context, tp param.TemplateParams, 
 	if err != nil {
 		return nil, errkit.Wrap(err, "Could not decode JSON data")
 	}
-	if err = validateRestoreAllPods(args, pods, input, tp); err != nil {
+	if err = validateRestoreAllPods(ctx, args, pods, input, tp); err != nil {
 		return nil, err
 	}
 	cli, err := kube.NewClient()
@@ -276,6 +288,7 @@ func (*restoreDataAllFunc) Arguments() []string {
 		InsecureTLS,
 		PodAnnotationsArg,
 		PodLabelsArg,
+		RestoreDataAllFailOnMissingPodsArg,
 	}
 }
 

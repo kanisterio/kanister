@@ -1,9 +1,7 @@
 ---
+features:
+  - |
+    ``BackupDataAll`` and ``RestoreDataAll`` have a new optional argument, ``failOnMissingPods``. When it is ``true``, the phase fails instead of completing when the workload had no running pods. Without a ``pods`` argument, ``BackupDataAll`` also fails when a StatefulSet has fewer running pods than ``spec.replicas``, and ``RestoreDataAll`` when, in addition, a pod that is in the backup is not running. It is ``false`` by default, and a warning is then logged instead.
 fixes:
   - |
-    ``BackupDataAll`` and ``RestoreDataAll`` no longer report success when the workload had no running pods, or when some pods of a StatefulSet were not running and were left out.
-  - |
-    ``RestoreDataAll`` now checks that the backup has data for every pod before it restores the first one.
-upgrade:
-  - |
-    When the ``pods`` argument is not set, ``BackupDataAll`` fails if a StatefulSet has fewer running pods than ``spec.replicas``, and ``RestoreDataAll`` fails if one of the missing pods is in the backup. Set ``pods`` to work on only some of the pods.
+    ``RestoreDataAll`` now checks that the backup has data for every pod it is asked to restore before it restores the first one.
