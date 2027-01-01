@@ -153,5 +153,39 @@ func (s *PullSuite) TestPullToOtherTargets(c *check.C) {
 		c.Assert(err, check.IsNil)
 		c.Check(string(got), check.Equals, "newst line\nnew")
 		c.Assert(log.Close(), check.IsNil)
+		os.Stdout = stdout
+	}
+}
+
+func (s *PullSuite) TestPullWhenStdoutCannotBeDescribed(c *check.C) {
+	stdout := os.Stdout
+	defer func() { os.Stdout = stdout }()
+	closed, err := os.CreateTemp(c.MkDir(), "closed")
+	c.Assert(err, check.IsNil)
+	c.Assert(closed.Close(), check.IsNil)
+	os.Stdout = closed
+
+	for _, command := range []string{"location", "chronicle"} {
+		// There is no telling whether a file is the one stdout goes to, so
+		// the pull fails and the file is left as it was
+		target := filepath.Join(c.MkDir(), "dump.sql")
+		c.Assert(os.WriteFile(target, []byte(oldContent), 0600), check.IsNil)
+		err := runPull(command, s.profile, "shorter", target)
+		c.Check(err, check.ErrorMatches, "(?s).*failed to describe file stdout.*")
+		got, err := os.ReadFile(target)
+		c.Assert(err, check.IsNil)
+		c.Check(string(got), check.Equals, oldContent)
+
+		// A pipe is never cut, so it needs no look at stdout
+		pipe := filepath.Join(c.MkDir(), "pipe")
+		c.Assert(syscall.Mkfifo(pipe, 0600), check.IsNil)
+		r, err := os.OpenFile(pipe, os.O_RDWR, 0)
+		c.Assert(err, check.IsNil)
+		c.Assert(runPull(command, s.profile, "shorter", pipe), check.IsNil)
+		buf := make([]byte, 10)
+		n, err := r.Read(buf)
+		c.Assert(err, check.IsNil)
+		c.Check(string(buf[:n]), check.Equals, "new")
+		c.Assert(r.Close(), check.IsNil)
 	}
 }
